@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # NOVA
 
 Local-first personal command center for Kubuntu/Linux. No cloud, no accounts, never runs as root.
@@ -104,3 +105,6 @@ NOVA never runs a user-writable file as root.
 
 ## Using the interface
 See [docs/GUIDE.md](docs/GUIDE.md) for a full tour of the dock, windows, apps, backgrounds and shortcuts.
+=======
+# NOVA
+>>>>>>> origin/main

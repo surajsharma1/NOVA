@@ -1,0 +1,114 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0f1115;
+  --color-surface: #171a21;
+  --color-raised: #1e222b;
+  --color-line: #2a2f3a;
+  --color-ink: #e6e8ee;
+  --color-muted: #8b93a7;
+  --color-accent: #7c5cff;
+  --color-ok: #3dd68c;
+  --color-danger: #ff5c6c;
+  --radius-card: 12px;
+  --radius-btn: 8px;
+  --font-sans: ui-sans-serif, Inter, "Noto Sans", system-ui, sans-serif;
+}
+
+html, body { height: 100%; background: var(--color-bg); color: var(--color-ink); overflow: hidden; }
+body { font-family: var(--font-sans); font-size: 14px; -webkit-font-smoothing: antialiased; }
+::selection { background: var(--color-accent); }
+
+.glass {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.04) 42%, rgba(255, 255, 255, 0.075) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  backdrop-filter: blur(26px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), inset 1px 0 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(255, 255, 255, 0.04), 0 14px 44px -14px rgba(0, 0, 0, 0.65);
+}
+/* glass inside a glass window stays flat: blurring a blur only turns it to mud */
+.window-body .glass { background: rgba(255, 255, 255, 0.05); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16); }
+
+* { scrollbar-width: thin; scrollbar-color: var(--color-line) transparent; }
+textarea, input { outline: none; }
+
+/* Rendered notes / AI answers. Font, size and spacing come from CSS variables set by the notes style panel. */
+.md { font-family: var(--n-font, inherit); font-size: var(--n-size, 15px); line-height: var(--n-lh, 1.7); text-align: var(--n-align, left); word-wrap: break-word; }
+.md > * + * { margin-top: var(--n-gap, 10px); }
+.md h1, .md h2, .md h3, .md h4 { font-weight: 700; line-height: 1.25; margin-top: calc(var(--n-gap, 10px) * 1.6); }
+.md > :first-child { margin-top: 0; }
+.md h1 { font-size: 1.7em; } .md h2 { font-size: 1.4em; } .md h3 { font-size: 1.18em; } .md h4 { font-size: 1.02em; color: var(--color-muted); }
+.md strong { font-weight: 700; color: #fff; }
+.md em { font-style: italic; }
+.md del { opacity: .55; }
+.md code { font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace; font-size: .88em; background: rgba(124,92,255,.14); padding: .1em .38em; border-radius: 5px; }
+.md pre { background: rgba(0,0,0,.35); border: 1px solid var(--color-line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; }
+.md pre code { background: none; padding: 0; }
+.md blockquote { border-left: 3px solid var(--color-accent); padding: 2px 0 2px 14px; color: var(--color-muted); }
+.md hr { border: 0; border-top: 1px solid var(--color-line); margin: calc(var(--n-gap, 10px) * 1.4) 0; }
+.md .md-link { color: #a994ff; text-decoration: underline; text-underline-offset: 3px; cursor: default; }
+.md ul.md-list { list-style: none; padding: 0; }
+.md ul.md-list > li { display: flex; gap: .55em; margin-top: .15em; }
+.md .md-bullet { color: var(--color-accent); min-width: 1.1em; text-align: right; }
+.md .md-task input { margin-top: .45em; accent-color: var(--color-accent); }
+.md .md-done { text-decoration: line-through; opacity: .55; }
+.md table { border-collapse: collapse; width: 100%; font-size: .95em; }
+.md th, .md td { border: 1px solid var(--color-line); padding: 6px 10px; text-align: left; }
+.md th { background: rgba(124,92,255,.12); }
+
+/* Water backdrop (lock screen, vault, animated background). */
+.elemental-panel { position: relative; flex: 1 1 0; min-width: 0; }
+.elemental-panel canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.elemental-panel .fail { position: absolute; inset: 0; display: none; place-items: center; font-size: 11px; color: rgba(232,228,220,.42); }
+
+/* Theme: native controls follow the accent. */
+input[type="range"], input[type="checkbox"], input[type="radio"], progress { accent-color: var(--color-accent); }
+select { color-scheme: dark; }
+
+/* Buttons: clear glass with a light sweep on hover and a press. Primary actions are the liquid-metal pill (Button.tsx). */
+.metal-lite, .glass-accent, .glass-danger {
+  position: relative; overflow: hidden; color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.05));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 8px 20px -10px rgba(0, 0, 0, 0.75);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  transition: transform 0.18s cubic-bezier(.22,.61,.36,1), background 0.2s, box-shadow 0.2s, border-color 0.2s;
+}
+.glass-accent { background: linear-gradient(180deg, rgba(150, 125, 255, 0.55), rgba(110, 80, 255, 0.28)); border-color: rgba(190, 175, 255, 0.5); }
+.glass-danger { background: linear-gradient(180deg, rgba(255, 110, 125, 0.5), rgba(255, 70, 90, 0.25)); border-color: rgba(255, 150, 160, 0.5); }
+.metal-lite::after, .glass-accent::after, .glass-danger::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(105deg, transparent 32%, rgba(255, 255, 255, 0.38) 50%, transparent 68%);
+  transform: translateX(-130%); transition: transform 0.7s cubic-bezier(.22,.61,.36,1);
+}
+.metal-lite:hover, .glass-accent:hover, .glass-danger:hover { transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.42); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 12px 24px -10px rgba(0, 0, 0, 0.8); }
+.metal-lite:hover::after, .glass-accent:hover::after, .glass-danger:hover::after { transform: translateX(130%); }
+.metal-lite:active, .glass-accent:active, .glass-danger:active { transform: translateY(0) scale(0.97); }
+.metal-lite:disabled, .glass-accent:disabled, .glass-danger:disabled { transform: none; filter: saturate(0.5); }
+@media (prefers-reduced-motion: reduce) { .metal-lite::after, .glass-accent::after, .glass-danger::after { display: none; } }
+
+/* Layout: the dock shrinks on short screens so everything stays inside the display. */
+:root { --dock-h: 112px; --top-h: 84px; }
+@media (max-height: 820px) { :root { --dock-h: 84px; --top-h: 70px; } .dock-label { display: none; } .dock-tile { width: 44px !important; height: 44px !important; } }
+.app-main { position: absolute; left: 0; right: 0; top: var(--top-h); bottom: var(--dock-h); }
+
+/* Scrolling content inside a window: the last visible line fades out instead of being cut by the window's rounded edge. */
+.scroll-fade { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+
+/* Sliders: clear glass track, purple fill to the knob (Range.tsx sets --pct), round knob. */
+.nova-range { -webkit-appearance: none; appearance: none; height: 18px; background: transparent; cursor: pointer; }
+.nova-range:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.6); outline-offset: 3px; border-radius: 9px; }
+.nova-range::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 3px;
+  background: linear-gradient(90deg, #8f7bff 0, #b7a8ff var(--pct, 0%), rgba(255, 255, 255, 0.16) var(--pct, 0%));
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.nova-range::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff, #d9d3ff 60%, #a99bff);
+  border: 1px solid rgba(255, 255, 255, 0.7); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(143, 123, 255, 0.25);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.nova-range:hover::-webkit-slider-thumb { transform: scale(1.15); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6), 0 0 0 5px rgba(143, 123, 255, 0.3); }
+.nova-range:active::-webkit-slider-thumb { transform: scale(0.95); }
+.nova-range:disabled { opacity: 0.45; cursor: default; }

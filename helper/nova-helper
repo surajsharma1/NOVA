@@ -1,0 +1,251 @@
+#!/usr/bin/python3 -I
+"""NOVA root helper: a FIXED list of system-cleanup actions, run via pkexec.
+
+Safety rules: no shell, absolute binaries and a clean environment, no user-supplied paths or
+commands (arguments are only action names), symlinks are never followed, personal files are never
+touched, and only root-owned fixed locations are cleaned. Install root-owned (see install.sh).
+Usage: nova-helper scan | nova-helper clean [--dry-run] [--deep] ACTION...
+"""
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+PATH = "/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+ENV = {"PATH": PATH, "LANG": "C", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"}
+APT_ARCHIVES = "/var/cache/apt/archives"
+CRASH_DIRS = ("/var/lib/systemd/coredump", "/var/crash")
+LOG_ROOT = "/var/log"
+SNAP_CACHE, SNAP_DIR = "/var/lib/snapd/cache", "/var/lib/snapd/snaps"
+OLD_LOG = re.compile(r".*(\.gz|\.[0-9]|\.old)$")
+DOCKERS = ("/usr/bin/docker", "/snap/bin/docker", "/usr/local/bin/docker")
+LOCK = "/run/nova-helper.lock"
+ACTIONS = ("apt_cache", "apt_autoremove", "journal", "crash_logs", "snap", "docker_build", "docker_images")
+SNAP_NAME, SNAP_REV = re.compile(r"^[a-z0-9][a-z0-9-]*$"), re.compile(r"^x?[0-9]+$")
+
+
+def emit(**kw):
+    print(json.dumps(kw), flush=True)
+
+
+def run(cmd, timeout=900):
+    """Fixed argv only; returns (returncode, stdout, stderr)."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=ENV, stdin=subprocess.DEVNULL)
+        return r.returncode, r.stdout, r.stderr
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, "", str(e)
+
+
+def find_bin(*cands):
+    return next((c for c in cands if os.access(c, os.X_OK)), None)
+
+
+def dir_size(path) -> int:
+    """Disk usage without following symlinks or crossing filesystems."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return 0
+    total = st.st_blocks * 512
+    if os.path.isdir(path) and not os.path.islink(path):
+        try:
+            with os.scandir(path) as it:
+                for e in it:
+                    if e.is_dir(follow_symlinks=False):
+                        if e.stat(follow_symlinks=False).st_dev == st.st_dev:
+                            total += dir_size(e.path)
+                    else:
+                        total += e.stat(follow_symlinks=False).st_blocks * 512
+        except OSError:
+            pass
+    return total
+
+
+def purge_children(path, dry) -> int:
+    """Delete everything INSIDE a directory (never the directory itself); returns bytes."""
+    freed = 0
+    if os.path.islink(path) or not os.path.isdir(path):
+        return 0
+    for name in os.listdir(path):
+        p = os.path.join(path, name)
+        size = dir_size(p)
+        if not dry:
+            try:
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p)
+                else:
+                    os.unlink(p)
+            except OSError:
+                continue
+        freed += size
+    return freed
+
+
+def old_logs(root=LOG_ROOT) -> list:
+    out, dev = [], os.stat(root).st_dev
+    for d, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = [x for x in dirs if os.lstat(os.path.join(d, x)).st_dev == dev]
+        for f in files:
+            p = os.path.join(d, f)
+            if OLD_LOG.match(f) and os.path.isfile(p) and not os.path.islink(p):
+                out.append(p)
+    return out
+
+
+def disabled_snaps():
+    """[(name, rev)] of disabled revisions, validated."""
+    snap = find_bin("/usr/bin/snap", "/snap/bin/snap")
+    if not snap:
+        return []
+    rc, out, _ = run([snap, "list", "--all"], 60)
+    res = []
+    for line in out.splitlines()[1:]:
+        c = line.split()
+        if len(c) >= 6 and "disabled" in c[5:] and SNAP_NAME.match(c[0]) and SNAP_REV.match(c[2]):
+            res.append((c[0], c[2]))
+    return res
+
+
+def free_bytes():
+    st = os.statvfs("/")
+    return st.f_bavail * st.f_frsize
+
+
+# ---- actions: each returns (status, message) and handles dry-run itself
+def a_apt_cache(dry, deep):
+    size = dir_size(APT_ARCHIVES)
+    if not dry:
+        apt = find_bin("/usr/bin/apt-get")
+        if not apt or run([apt, "clean"])[0] != 0:
+            return "failed", "apt-get clean failed"
+    return "ok", f"apt package cache ({size} bytes)"
+
+
+def a_apt_autoremove(dry, deep):
+    apt = find_bin("/usr/bin/apt-get")
+    if not apt:
+        return "failed", "apt-get not found"
+    cmd = [apt, "autoremove", "--purge", "-y"]
+    if dry:
+        cmd = [apt, "-s", "autoremove", "--purge"]
+    rc, out, err = run(cmd)
+    n = sum(1 for line in out.splitlines() if line.startswith(("Remv ", "Removing ")))
+    return ("ok", f"{n} unused packages {'would be ' if dry else ''}removed") if rc == 0 else ("failed", err.strip()[-200:])
+
+
+def a_journal(dry, deep):
+    jc = find_bin("/usr/bin/journalctl")
+    if not jc:
+        return "skipped", "journalctl not found"
+    if dry:
+        return "ok", "journal would be trimmed"
+    rc, out, err = run([jc, f"--vacuum-time={'2d' if deep else '7d'}", "--vacuum-size=500M"])
+    return ("ok", "journal trimmed") if rc == 0 else ("failed", err.strip()[-200:])
+
+
+def a_crash_logs(dry, deep):
+    freed = sum(purge_children(d, dry) for d in CRASH_DIRS)
+    for p in old_logs():
+        size = dir_size(p)
+        if not dry:
+            try:
+                os.unlink(p)
+            except OSError:
+                continue
+        freed += size
+    return "ok", f"crash dumps and rotated logs ({freed} bytes)"
+
+
+def a_snap(dry, deep):
+    if not find_bin("/usr/bin/snap", "/snap/bin/snap"):
+        return "skipped", "snap not installed"
+    snap, removed = find_bin("/usr/bin/snap", "/snap/bin/snap"), 0
+    for name, rev in disabled_snaps():
+        if not dry and run([snap, "remove", name, f"--revision={rev}"])[0] != 0:
+            continue
+        removed += 1
+    purge_children(SNAP_CACHE, dry)
+    return "ok", f"{removed} old snap revisions {'would be ' if dry else ''}removed, download cache cleared"
+
+
+def _docker(args):
+    def action(dry, deep):
+        d = find_bin(*DOCKERS)
+        if not d:
+            return "skipped", "Docker not installed"
+        if dry:
+            return "ok", "would prune"
+        rc, out, err = run([d, *args], 600)
+        return ("ok", "pruned (containers, volumes and tagged images untouched)") if rc == 0 else ("failed", err.strip()[-200:])
+    return action
+
+
+HANDLERS = {"apt_cache": a_apt_cache, "apt_autoremove": a_apt_autoremove, "journal": a_journal,
+            "crash_logs": a_crash_logs, "snap": a_snap,
+            "docker_build": _docker(["builder", "prune", "-af"]), "docker_images": _docker(["image", "prune", "-f"])}
+
+
+def scan():
+    sizes = {"apt_cache": dir_size(APT_ARCHIVES),
+             "crash_logs": sum(dir_size(d) for d in CRASH_DIRS) + sum(dir_size(p) for p in old_logs()),
+             "snap": dir_size(SNAP_CACHE) + sum(dir_size(f"{SNAP_DIR}/{n}_{r}.snap") for n, r in disabled_snaps())}
+    jc = find_bin("/usr/bin/journalctl")
+    if jc:
+        m = re.search(r"take up ([0-9.]+)([KMGT])", run([jc, "--disk-usage"], 30)[1])
+        if m:
+            sizes["journal"] = int(float(m.group(1)) * 1024 ** "KMGT".index(m.group(2)) * 1024)
+    d = find_bin(*DOCKERS)
+    if d:
+        rc, out, _ = run([d, "system", "df", "--format", "{{json .}}"], 30)
+        if rc == 0:
+            sizes["docker"] = [json.loads(x) for x in out.splitlines() if x.startswith("{")]
+    apt = find_bin("/usr/bin/apt-get")
+    auto = []
+    if apt:
+        auto = [ln.split()[1] for ln in run([apt, "-s", "autoremove", "--purge"], 60)[1].splitlines() if ln.startswith("Remv ")]
+    emit(event="scan", sizes=sizes, autoremove=auto[:50], free=free_bytes())
+
+
+def clean(actions, dry, deep):
+    before = free_bytes()
+    for a in actions:
+        emit(event="start", action=a)
+        try:
+            status, msg = HANDLERS[a](dry, deep)
+        except Exception as e:  # keep going; report the failure
+            status, msg = "failed", f"{type(e).__name__}: {e}"
+        emit(event="done", action=a, status=status, message=msg)
+    emit(event="finished", dry=dry, freed=max(0, free_bytes() - before), free=free_bytes())
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        emit(event="error", message="nova-helper must run as root (via pkexec)")
+        return 1
+    if not argv or argv[0] not in ("scan", "clean"):
+        emit(event="error", message="usage: scan | clean [--dry-run] [--deep] ACTION...")
+        return 2
+    flags = {a for a in argv[1:] if a.startswith("--")}
+    names = [a for a in argv[1:] if not a.startswith("--")]
+    if flags - {"--dry-run", "--deep"} or any(n not in ACTIONS for n in names) or (argv[0] == "clean" and not names):
+        emit(event="error", message="invalid arguments")
+        return 2
+    lock = open(LOCK, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        emit(event="error", message="another cleanup is already running")
+        return 3
+    if argv[0] == "scan":
+        scan()
+    else:
+        clean(list(dict.fromkeys(names)), "--dry-run" in flags, "--deep" in flags)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

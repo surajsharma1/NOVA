@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NOVA
+Comment=Local-first personal command center
+Exec=nova %U
+Icon=nova
+Terminal=false
+Categories=Utility;
+StartupWMClass=nova

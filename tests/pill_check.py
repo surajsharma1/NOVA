@@ -22,6 +22,7 @@ class Api:
     def __init__(self):
         self.state, self.notes, self.history, self.calls = "idle", [], [], []
         self.polls, self.send_error, self.listen_error = [], None, None
+        self.prefs, self.current = {"auto": True, "speed": "instant", "length": "brief", "fontSize": 16}, None
 
     def call(self, method, payload=None):
         payload = payload or {}
@@ -47,9 +48,14 @@ class Api:
             return ok({"jobId": 7})
         if method == "ai.poll":
             j = self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
+            if j["status"] == "done":
+                self.current = None                     # like the real service: no longer "running"
             if j["status"] == "done" and not any(h["content"] == j["text"] for h in self.history):
                 self.history += [{"role": "user", "content": "q"}, {"role": "assistant", "content": j["text"]}]
             return ok({**j, "provider": "Groq", "model": "llama-x"})
+        if method == "ai.answerPrefs.get": return ok(dict(self.prefs))
+        if method == "ai.answerPrefs.set": self.prefs.update(payload["prefs"]); return ok(dict(self.prefs))
+        if method == "ai.current": return ok(self.current)
         if method in ("ai.listen.start", "ai.listen.stop"):
             return {"ok": False, "error": self.listen_error} if self.listen_error and method.endswith("start") else ok()
         return {"ok": False, "error": f"unexpected {method}"}
@@ -103,9 +109,38 @@ api.send_error = "Add an API key first (Assistant → Setup)"
 w.ask.setText("again"); w.send.click(); pump(100)
 res["ai_error_shown"] = "Add an API key first" in w.ai_view.toPlainText()
 api.send_error = None
-w.last_q.click(); pump(100)
-res["answer_last_uses_transcript"] = any(c[0] == "ai.send" and c[1].get("transcript") is True for c in api.calls)
-pump(900)
+res["no_what_was_asked_button"] = not hasattr(w, "last_q")
+
+# the AI panel is sized by the user, remembers its size, and the window shrinks back when it closes
+w.resize(700, 700); pump(150)
+res["ai_panel_resizable"] = w.width() >= 690 and w.height() >= 690 and w.ai_view.height() > 300
+w.ai_btn.setChecked(False); pump(150)
+res["compact_again_after_close"] = w.width() <= 520 and w.height() < 120
+w.ai_btn.setChecked(True); pump(150)
+res["ai_size_remembered"] = abs(w.width() - 700) <= 4 and abs(w.height() - 700) <= 4
+
+# text size and the Auto switch are saved in the same settings the web page uses
+w.larger.click(); pump(50)
+res["font_size_applied"] = api.prefs["fontSize"] == 18 and "font-size: 18px" in w.ai_view.styleSheet()
+for _ in range(10): w.smaller.click()
+pump(50)
+res["font_size_limited"] = api.prefs["fontSize"] == 12
+res["auto_shown_on"] = w.auto.isChecked()
+w.auto.click(); pump(50)
+res["auto_toggle_saved"] = api.prefs["auto"] is False
+api.prefs["auto"] = True
+
+# an answer NOVA started by itself (a question heard on the call) appears and is followed to the end
+api.current = {"jobId": 9, "question": "How big was the team?"}
+api.polls = [{"status": "running", "text": "Five", "error": ""}, {"status": "done", "text": "Five engineers.", "error": ""}]
+for _ in range(100):                                   # follow it to the end (timer driven): wait for the result, not a fixed time
+    pump(100)
+    followed = ("ai.poll", {"jobId": 9}) in api.calls and "Five engineers." in w.ai_view.toPlainText() and w._job is None
+    if followed:
+        break
+res["backend_answer_followed"] = followed
+api.current = None
+pump(300)
 w.listen.setChecked(True); pump(50)
 res["listen_starts"] = ("ai.listen.start", {"them": True, "me": False}) in api.calls
 api.listen_error = "Add a Groq API key"; w.listen.setChecked(False); w.listen.setChecked(True); pump(50)

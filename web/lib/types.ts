@@ -27,7 +27,7 @@ export type MeetingSession = {
   noteId?: number | null; exportPath?: string; agenda?: string; context?: string;
 };
 
-export type AppSettings = { editor_cmd: string; terminal_cmd: string; start_in_tray: boolean; launcher: string; stealth: boolean };
+export type AppSettings = { editor_cmd: string; terminal_cmd: string; start_in_tray: boolean; launcher: string; stealth: boolean; recordings_dir: string; recordings_dir_custom: boolean };
 
 export type RecState = { status: "idle" | "starting" | "recording" | "finishing" | "failed"; recordingId: number | null; message: string };
 export type Recording = {
@@ -58,13 +58,27 @@ export type MusicPrefs = {
 export type Spectrum = { active: boolean; levels: number[]; error: string };
 
 export type Disk = { mount: string; total: number; used: number; free: number; percent: number; level: "ok" | "warn" | "high" | "critical" };
-export type CleanItem = { id: string; label: string; hint: string; root: boolean; risky: boolean };
+export type CleanItem = { id: string; label: string; hint: string; root: boolean; risky: boolean; riskNote: string };
 export type StorageJob = {
   jobId: number; kind: "scan" | "clean"; dry: boolean; status: "running" | "ok" | "failed" | "stopped"; freed: number;
   log: { t: string; level: "info" | "ok" | "warn" | "error"; message: string }[]; total: number;
-  result: { sizes?: Record<string, number | null>; rootSizes?: Record<string, number | { Type: string; Reclaimable: string }[]>; autoremove?: string[] };
+  result: {
+    sizes?: Record<string, number | null>; rootSizes?: Record<string, number | { Type: string; Reclaimable: string }[]>;
+    rootNotes?: Record<string, string>; health?: StorageHealth; autoremove?: string[];
+  };
 };
-export type BigFile = { size: number; path: string };
+export type StorageHealth = {
+  btrfs: { size?: number; used?: number; free?: number; unallocated?: number }; deviceErrors: number | null; scrub: string;
+  smart: { device: string; passed: boolean }[];
+};
+export type FileRow = { name: string; path: string; size: number; isDir: boolean };
+export type BrowseResult = { path: string; parent: string | null; total: number; entries: FileRow[]; more: number };
+export type LargestResult = { path: string; complete: boolean; files: { size: number; path: string }[] };
+export type DeleteResult = { done: string[]; failed: { path: string; reason: string }[]; freed: number };
+export type AnswerPrefs = { auto: boolean; speed: "instant" | "fast" | "normal"; length: "brief" | "detailed"; fontSize: number };
+export type BluetoothStatus = {
+  player: boolean; devices: { name: string; icon: string }[]; proxy: { available: boolean; active: boolean; enabled: boolean };
+};
 
 export type MeetingPrep = { agenda: string; context: string; notes: { id: number; title: string; body: string }[] };
 export type StopResult = { sessionId: number; duration: number; noteId?: number; exportPath?: string; outputError?: string };

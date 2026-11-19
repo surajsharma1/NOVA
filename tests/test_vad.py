@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from core import vad as V
-from core.questions import is_question, last_question_sentence
+from core.questions import is_question
 from core.transcribe import ListenService, TranscriptBuffer, capture_cmd, denoise_filter, RATE
 from core.vad import EnergyVad, VadSegmenter
 
@@ -140,9 +140,9 @@ def test_is_question(text, expected):
     assert is_question(text) is expected
 
 
-def test_last_question_sentence_and_buffer_flags():
-    assert last_question_sentence("Thanks for that. So what is your notice period?") == "So what is your notice period?"
-    b = TranscriptBuffer()
-    b.add("Them", "Hello and welcome."); b.add("Them", "What tools do you use?"); b.add("Me", "Is this fine?"); b.add("Them", "Great. How big was the team?")
-    assert [q["text"] for q in b.questions()] == ["What tools do you use?", "Great. How big was the team?"]   # only the other side, newest last
-    assert b.questions(1)[0]["text"].startswith("Great")
+def test_buffer_flags_questions_from_the_other_side_only_and_notifies_listeners():
+    b, seen = TranscriptBuffer(), []
+    b.subscribe(seen.append)
+    b.add("Them", "Hello and welcome."); b.add("Them", "What tools do you use?"); b.add("Me", "Is this fine?"); b.add("Them", "  ")
+    assert [ln["question"] for ln in b.lines()] == [False, True, False]
+    assert [(s["speaker"], s["question"]) for s in seen] == [("Them", False), ("Them", True), ("Me", False)]

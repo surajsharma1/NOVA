@@ -2,6 +2,7 @@
 root-owned helper via pkexec. The UI polls job status for a live log."""
 import json
 import os
+import shutil
 import stat
 import subprocess
 import threading
@@ -10,24 +11,33 @@ import time
 from core.storage import USER_ACTIONS, UserCleaner, human
 
 HELPER = "/usr/lib/nova/nova-helper"  # fixed path, never taken from the UI or environment
+SYSTEM_PATH = "/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+# id: (label, hint, what it removes when that deserves a warning, program that must exist for it to be offered)
 ROOT_ACTIONS = {
-    "apt_cache": ("APT package cache", "Downloaded .deb files (apt-get clean).", False),
-    "journal": ("System journal", "Keeps the last 7 days / 500 MB of logs.", False),
-    "crash_logs": ("Crash dumps + old logs", "Core dumps, crash reports and rotated log archives.", False),
-    "snap": ("Snap old revisions + cache", "Disabled snap revisions and the download cache.", False),
-    "docker_build": ("Docker build cache", "Containers, volumes and tagged images are NOT touched.", False),
-    "docker_images": ("Docker dangling images", "Untagged images only.", False),
-    "apt_autoremove": ("APT autoremove (removes packages)", "Removes unused dependencies / old kernels. Review first.", True),
+    "apt_cache": ("APT package cache", "Downloaded .deb files (apt-get clean).", "", "apt-get"),
+    "zypper_cache": ("Zypper download cache", "Downloaded packages; fetched again when needed.", "", "zypper"),
+    "journal": ("System journal", "Keeps the last 7 days / 500 MB of logs.", "", "journalctl"),
+    "crash_logs": ("Crash dumps + old logs", "Core dumps, crash reports and rotated log archives.", "", None),
+    "snap": ("Snap old revisions + cache", "Disabled snap revisions and the download cache.", "", "snap"),
+    "docker_build": ("Docker build cache", "Containers, volumes and tagged images are NOT touched.", "", "docker"),
+    "docker_images": ("Docker dangling images", "Untagged images only.", "", "docker"),
+    "snapper": ("Btrfs snapshots (apply retention)", "Uses your configured snapper limits; recent rollback points stay.", "removes old snapshots", "snapper"),
+    "apt_autoremove": ("APT autoremove", "Removes unused dependencies / old kernels. Review first.", "removes packages", "apt-get"),
+    "zypper_kernels": ("Old kernels (zypper purge-kernels)", "Keeps the running and the newest kernel.", "removes packages", "zypper"),
 }
+USER_PROGRAMS = {"flatpak": "flatpak"}
 
 
 class StorageError(ValueError):
     """Message is safe to show to the user."""
 
 
-def catalog() -> list:
-    rows = [{"id": k, "label": v[0], "hint": v[1], "root": False, "risky": False} for k, v in USER_ACTIONS.items()]
-    rows += [{"id": k, "label": v[0], "hint": v[1], "root": True, "risky": v[2]} for k, v in ROOT_ACTIONS.items()]
+def catalog(which=lambda program: shutil.which(program, path=SYSTEM_PATH) is not None) -> list:
+    """The cleanups that make sense on THIS computer: each one only appears when the program it relies on is installed."""
+    rows = [{"id": k, "label": v[0], "hint": v[1], "root": False, "risky": False, "riskNote": ""}
+            for k, v in USER_ACTIONS.items() if k not in USER_PROGRAMS or which(USER_PROGRAMS[k])]
+    rows += [{"id": k, "label": v[0], "hint": v[1], "root": True, "risky": bool(v[2]), "riskNote": v[2]}
+             for k, v in ROOT_ACTIONS.items() if v[3] is None or which(v[3])]
     return rows
 
 
@@ -125,7 +135,7 @@ class StorageService:
             def on_event(e):
                 if e.get("event") == "scan":
                     root_sizes.update(e["sizes"])
-                    job["result"]["autoremove"] = e.get("autoremove", [])
+                    job["result"].update(autoremove=e.get("autoremove", []), rootNotes=e.get("notes", {}), health=e.get("health", {}))
             self.helper.run(["scan"], on_event, job["stop"])
         else:
             self._log(job, "warn", problem)

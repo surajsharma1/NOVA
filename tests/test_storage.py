@@ -103,16 +103,45 @@ def test_unknown_user_action():
 
 
 def test_status_levels(tmp_path):
-    s = storage.status(str(tmp_path), extra=())
+    s = storage.status([str(tmp_path)])
     assert s["drives"][0]["level"] in ("ok", "warn", "high", "critical") and s["drives"][0]["total"] > 0
 
 
-def test_largest_files_sorted_and_budgeted(home):
-    (home / "big.bin").write_bytes(b"x" * 50000)
-    (home / "small.bin").write_bytes(b"x" * 10)
-    res = storage.largest_files(home, limit=2)
-    assert res[0]["path"].endswith("big.bin") and res[0]["size"] == 50000
-    assert storage.largest_files(home, budget_s=-1) == []
+def test_mounted_drives_lists_real_drives_once_per_filesystem(tmp_path):
+    mounts = tmp_path / "mounts"
+    mounts.write_text("\n".join([
+        "/dev/nvme0n1p3 / btrfs rw 0 0", "/dev/nvme0n1p3 /home btrfs rw 0 0", "/dev/nvme0n1p3 /var btrfs rw 0 0",
+        "/dev/nvme0n1p1 /boot/efi vfat rw 0 0", "/dev/sda1 /mnt/Shared ext4 rw 0 0", "/dev/sdb1 /run/media/me/My\\040Disk exfat rw 0 0",
+        "tmpfs /tmp tmpfs rw 0 0", "/dev/loop3 /snap/core squashfs ro 0 0", "cryfs /home/me/Private fuse.cryfs rw 0 0", "short"]))
+    assert storage.mounted_drives(str(mounts)) == ["/", "/boot/efi", "/mnt/Shared", "/run/media/me/My Disk"]
+    assert storage.mounted_drives(str(tmp_path / "missing")) == ["/"]
+
+
+def test_trash_on_an_unreadable_drive_is_skipped_not_fatal(home, tmp_path, monkeypatch):
+    drive = tmp_path / "efi"
+    (drive / ".Trash-1000").mkdir(parents=True)
+    real_is_dir = Path.is_dir
+
+    def is_dir(self, *a, **k):
+        if ".Trash-" in str(self):
+            raise PermissionError(13, "Permission denied")
+        return real_is_dir(self, *a, **k)
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    c = UserCleaner(home=home, uid=1000, tmp=str(tmp_path), mounts=[str(drive)])
+    assert c.trash_dirs() == [home / ".local/share/Trash"] and c.sizes()["trash"] > 0
+
+
+def test_dev_caches_are_cleaned_separately_from_user_cache(home, tmp_path):
+    (home / ".npm/_cacache").mkdir(parents=True)
+    (home / ".npm/_cacache/x").write_bytes(b"n" * 8000)
+    (home / ".local/share/pnpm/store/v3").mkdir(parents=True)
+    (home / ".local/share/pnpm/store/v3/y").write_bytes(b"p" * 8000)
+    c = cleaner(home, tmp_path)
+    assert c.sizes()["dev_cache"] >= 16000 and (home / ".npm/_cacache/x").exists()
+    c.clean("user_cache")
+    assert (home / ".npm/_cacache/x").exists()                   # a different category: not touched
+    assert c.clean("dev_cache", dry=True)["freed"] >= 16000 and (home / ".npm/_cacache/x").exists()
+    assert c.clean("dev_cache")["freed"] >= 16000 and not (home / ".npm/_cacache/x").exists() and not (home / ".local/share/pnpm/store/v3").exists()
 
 
 # ---- root helper (pure functions, run against temp dirs)
@@ -258,8 +287,88 @@ def test_helper_permission_checks(tmp_path):
 
 
 def test_catalog_marks_risky_and_root():
-    c = {r["id"]: r for r in catalog()}
+    c = {r["id"]: r for r in catalog(lambda program: True)}
     assert c["apt_autoremove"]["risky"] and c["apt_autoremove"]["root"] and not c["trash"]["root"]
+    assert c["snapper"]["riskNote"] and c["zypper_kernels"]["risky"] and not c["zypper_cache"]["risky"]
+
+
+def test_catalog_only_offers_cleanups_whose_program_is_installed():
+    ids = {r["id"] for r in catalog(lambda program: program in {"zypper", "snapper", "journalctl"})}
+    assert {"zypper_cache", "zypper_kernels", "snapper", "journal", "crash_logs", "trash", "user_cache", "dev_cache"} <= ids
+    assert not ids & {"apt_cache", "apt_autoremove", "snap", "docker_build", "docker_images", "flatpak"}
+
+
+def test_scan_keeps_notes_and_health_from_the_helper(home, tmp_path):
+    health = {"btrfs": {"unallocated": 1}, "deviceErrors": 0, "scrub": "", "smart": []}
+    helper = FakeHelper(events=[{"event": "scan", "sizes": {"zypper_cache": 5}, "notes": {"snapper": "3 snapshots now"}, "health": health}])
+    svc = StorageService(cleaner(home, tmp_path), helper)
+    r = wait(svc, svc.start("scan"))["result"]
+    assert r["rootSizes"] == {"zypper_cache": 5} and r["rootNotes"] == {"snapper": "3 snapshots now"} and r["health"] == health
+
+
+# ---- helper: new openSUSE actions and health parsing
+BTRFS_USAGE = """Overall:
+    Device size:                 500107862016
+    Device allocated:            120000000000
+    Device unallocated:          380107862016
+    Used:                        100000000000
+    Free (estimated):            390000000000      (min: 200000000000)
+
+Data,single: Size:110000000000, Used:95000000000 (86.36%)
+   /dev/nvme0n1p3 110000000000
+"""
+
+
+def test_helper_parses_btrfs_usage_errors_and_scrub():
+    h = load_helper()
+    assert h.parse_btrfs_usage(BTRFS_USAGE) == {"size": 500107862016, "unallocated": 380107862016, "used": 100000000000, "free": 390000000000}
+    assert h.parse_btrfs_usage("garbage") == {}
+    assert h.count_device_errors("[/dev/x].write_io_errs    0\n[/dev/x].read_io_errs     3\n[/dev/x].flush_io_errs    0\n") == 1
+    assert h.count_device_errors("") == 0
+    assert h.scrub_summary("UUID: a\nScrub started:    Mon Nov 10 10:00:00 2026\nStatus:           finished\n") == "finished, started Mon Nov 10 10:00:00 2026"
+    assert h.scrub_summary("no stats available") == ""
+
+
+def test_helper_health_reads_btrfs_and_smart(monkeypatch):
+    h = load_helper()
+    monkeypatch.setattr(h, "find_bin", lambda *c: c[0])
+    answers = {"show": (0, "", ""), "usage": (0, BTRFS_USAGE, ""), "stats": (0, "[/dev/x].write_io_errs 0\n", ""), "status": (0, "", ""),
+               "--scan": (0, "/dev/nvme0 -d nvme # x\n/dev/sda -d sat # y\nweird line\n", ""), "-H": (0, "SMART overall-health self-assessment test result: PASSED", "")}
+    monkeypatch.setattr(h, "run", lambda cmd, timeout=900: answers[next(a for a in cmd if a in answers)])
+    out = h.health()
+    assert out["btrfs"]["unallocated"] == 380107862016 and out["deviceErrors"] == 0 and out["scrub"] == ""
+    assert out["smart"] == [{"device": "/dev/nvme0", "passed": True}, {"device": "/dev/sda", "passed": True}]
+
+
+def test_helper_health_without_btrfs_or_smartctl(monkeypatch):
+    h = load_helper()
+    monkeypatch.setattr(h, "find_bin", lambda *c: None)
+    assert h.health() == {"btrfs": {}, "deviceErrors": None, "scrub": "", "smart": []}
+
+
+def test_helper_zypper_and_snapper_actions(monkeypatch, tmp_path):
+    h = load_helper()
+    calls = []
+    monkeypatch.setattr(h, "find_bin", lambda *c: c[0])
+    monkeypatch.setattr(h, "ZYPP_CACHE", str(tmp_path))
+    monkeypatch.setattr(h, "run", lambda cmd, timeout=900: (calls.append(cmd), (0, "# | Type\n--+----\n0 | single\n1 | pre\n", ""))[1])
+    assert h.a_zypper_cache(True, False)[0] == "ok" and calls == []                         # dry run runs nothing
+    assert h.a_zypper_cache(False, False)[0] == "ok" and calls[-1][-2:] == ["clean", "--all"]
+    assert "1 snapshots" in h.a_snapper(True, False)[1]
+    calls.clear()
+    assert h.a_snapper(False, False)[0] == "ok" and [c[-1] for c in calls] == ["list", "number", "empty-pre-post", "timeline"]
+    assert h.a_zypper_kernels(True, False)[0] == "ok" and calls[-1][-2:] == ["purge-kernels", "--dry-run"]
+    monkeypatch.setattr(h, "run", lambda cmd, timeout=900: (1, "", "no config"))
+    assert h.a_snapper(False, False)[0] == "skipped" and h.a_zypper_cache(False, False)[0] == "failed"
+
+
+def test_helper_allows_the_new_actions_only_by_name(monkeypatch, capsys, tmp_path):
+    h = load_helper()
+    monkeypatch.setattr(h, "LOCK", str(tmp_path / "lock"))
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    assert {"zypper_cache", "zypper_kernels", "snapper"} <= set(h.ACTIONS) == set(h.HANDLERS)
+    assert h.main(["clean", "zypper_cache; id"]) == 2
+    capsys.readouterr()
 
 
 def test_helper_client_translates_cancel(tmp_path):
@@ -270,3 +379,12 @@ def test_helper_client_translates_cancel(tmp_path):
     client = HelperClient(popen=lambda *a, **k: P(), problem=lambda: None)
     with pytest.raises(StorageError, match="cancelled"):
         client.run(["scan"], lambda e: None, threading.Event())
+
+
+def test_helper_snapshot_count_ignores_header_rule_and_current_row(monkeypatch):
+    h = load_helper()
+    table = "# | Type   | Pre #\n--+--------+------\n0 | single |\n1 | single |\n2 | pre    |\n"
+    monkeypatch.setattr(h, "run", lambda cmd, timeout=900: (0, table, ""))
+    assert h.snapshot_count("/usr/bin/snapper") == 2
+    monkeypatch.setattr(h, "run", lambda cmd, timeout=900: (1, "", ""))
+    assert h.snapshot_count("/usr/bin/snapper") is None

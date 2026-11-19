@@ -224,3 +224,74 @@ def test_webm_mux_copies_streams_without_reencoding():
     c = R.mux_cmd("v.webm", "a.mka", "o.webm")
     assert c[c.index("-c") + 1] == "copy" and "aac" not in c and c[-1] == "o.webm"
     assert "aac" in R.mux_cmd("v.mp4", "a.mka", "o.mp4")           # the old mp4 path still re-encodes the audio
+
+
+# ---- remembering the screen (no picker the second time)
+def test_screen_memory_stores_only_valid_tokens_privately(tmp_path):
+    mem = R.ScreenMemory(tmp_path / "data" / "screen_token")
+    assert mem.get() == ""
+    mem.set("abc-123_x.y")
+    assert mem.get() == "abc-123_x.y" and (tmp_path / "data" / "screen_token").stat().st_mode & 0o777 == 0o600
+    mem.set("bad token; rm -rf /")
+    mem.set(None)
+    assert mem.get() == "abc-123_x.y"                              # junk never replaces a good token
+    (tmp_path / "data" / "screen_token").write_text("../../etc")
+    assert mem.get() == ""                                         # a tampered file is ignored
+    mem.clear(); mem.clear()
+    assert mem.get() == ""
+
+
+def test_remember_saves_the_token_and_the_next_recording_sends_it(env, tmp_path):
+    store, _ = env
+    mem = R.ScreenMemory(tmp_path / "tok")
+    first = FakeHelper([{"event": "portal", "message": "pick"}, {"event": "screen_token", "token": "tok-1"},
+                        {"event": "recording", "size": "1920x1080"}, "WAIT_FOR_STOP", {"event": "finished", "path": "x", "bytes": 1}])
+    rec = make(store, first, memory=mem)
+    assert not rec.remembered()
+    rec.start({"mode": "screen", "audio": "none", "title": "A", "remember": True})
+    wait_state(rec, "recording"); rec.stop(); wait_state(rec, "idle")
+    assert first.cmds[0]["remember"] is True and first.cmds[0]["token"] == ""        # nothing remembered yet: the picker is shown
+    assert mem.get() == "tok-1" and rec.remembered()
+    second = FakeHelper([{"event": "recording", "size": "1920x1080"}, "WAIT_FOR_STOP", {"event": "finished", "path": "x", "bytes": 1}])
+    rec2 = make(store, second, memory=mem)
+    rec2.start({"mode": "screen", "audio": "none", "title": "B", "remember": True})
+    wait_state(rec2, "recording"); rec2.stop(); wait_state(rec2, "idle")
+    assert second.cmds[0]["token"] == "tok-1"
+    rec2.forget_screen()
+    assert not rec2.remembered()
+
+
+def test_without_remember_nothing_is_sent_or_stored(env, tmp_path):
+    store, _ = env
+    mem = R.ScreenMemory(tmp_path / "tok")
+    mem.set("old")
+    helper = FakeHelper([{"event": "screen_token", "token": "new"}, {"event": "recording", "size": "1x1"}, "WAIT_FOR_STOP",
+                         {"event": "finished", "path": "x", "bytes": 1}])
+    rec = make(store, helper, memory=mem)
+    rec.start({"mode": "screen", "audio": "none", "title": "C"})
+    wait_state(rec, "recording"); rec.stop(); wait_state(rec, "idle")
+    assert "remember" not in helper.cmds[0] and "token" not in helper.cmds[0] and mem.get() == "old"
+
+
+def test_remember_is_ignored_when_the_feature_is_off(env):
+    store, _ = env
+    helper = FakeHelper([{"event": "recording", "size": "1x1"}, "WAIT_FOR_STOP", {"event": "finished", "path": "x", "bytes": 1}])
+    rec = make(store, helper)                                      # no memory object
+    rec.start({"mode": "screen", "audio": "none", "title": "D", "remember": True})
+    wait_state(rec, "recording"); rec.stop(); wait_state(rec, "idle")
+    assert "remember" not in helper.cmds[0] and not rec.remembered()
+
+
+def test_screen_memory_tightens_permissions_and_never_writes_through_a_link(tmp_path):
+    path = tmp_path / "tok"
+    path.write_text("old"); path.chmod(0o644)
+    mem = R.ScreenMemory(path)
+    mem.set("new-token")
+    assert path.stat().st_mode & 0o777 == 0o600 and mem.get() == "new-token"
+    target = tmp_path / "victim"
+    target.write_text("keep")
+    link = tmp_path / "linked"
+    link.symlink_to(target)
+    with pytest.raises(OSError):
+        R.ScreenMemory(link).set("tok")
+    assert target.read_text() == "keep"

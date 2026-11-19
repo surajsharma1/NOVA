@@ -3,7 +3,9 @@
 Wayland apps cannot do this themselves, so NOVA loads a small constant KWin script (no user input is
 ever put into it). KWin 6 exposes a writable per-window `excludeFromCapture`; KWin's own screencasts
 (portal sharing in browsers/Zoom/Teams, OBS, NOVA's recorder) then leave the window out.
-The script is unloaded when NOVA quits. X11/XWayland capture tools are not affected by this."""
+Switching it off runs a second constant script that hands every NOVA window back to normal at once (KWin keeps the
+flag on a window until told otherwise, so merely unloading the script would leave windows hidden until a restart).
+X11/XWayland capture tools are not affected by this."""
 import os
 import re
 import subprocess
@@ -12,15 +14,19 @@ from pathlib import Path
 PLUGIN = "nova-stealth"
 PILL_TITLE = "NOVA Pill"
 
-SCRIPT = """
-(function () {
+_WINDOW_TESTS = """
   var PILL = "%(pill)s";
-  var moved = {}, saved = null;
   function isNova(w) {
     var c = String(w.resourceClass || "").toLowerCase(), d = String(w.desktopFileName || "").toLowerCase();
     return c === "nova" || d === "nova";
   }
   function isPill(w) { return isNova(w) && String(w.caption) === PILL; }
+""" % {"pill": PILL_TITLE}
+
+SCRIPT = """
+(function () {
+""" + _WINDOW_TESTS + """
+  var moved = {}, saved = null;
   // Top-centre until the user drags the pill; then wherever they put it. KWin may place the window again after
   // we did, so this runs on every geometry change (a no-op once it is already in the right spot).
   function place(w) {
@@ -47,7 +53,19 @@ SCRIPT = """
     }); } catch (e) {}
   });
 })();
-""" % {"pill": PILL_TITLE}
+"""
+
+RELEASE_SCRIPT = """
+(function () {
+""" + _WINDOW_TESTS + """
+  workspace.windowList().forEach(function (w) {
+    if (!isNova(w)) return;
+    w.excludeFromCapture = false;
+    if (!isPill(w)) return;
+    w.keepAbove = false; w.skipTaskbar = false; w.skipPager = false; w.skipSwitcher = false;
+  });
+})();
+"""
 
 
 def script_path() -> Path:
@@ -66,26 +84,41 @@ class Stealth:
             return None
         return r.stdout if r.returncode == 0 else None
 
-    def enable(self) -> dict:
+    def _unload(self) -> None:
+        self._busctl("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", PLUGIN)
+
+    def _start(self, source: str) -> str:
+        """Load `source` into KWin under our plugin name and run it. Returns "" on success, else why it failed."""
         self._path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
-            f.write(SCRIPT)
-        self._busctl("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", PLUGIN)  # replace a stale copy
+            f.write(source)
+        self._unload()                                      # replace a stale copy
         out = self._busctl("/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", str(self._path), PLUGIN)
         m = re.match(r"i\s+(-?\d+)", out or "")
         if not m or int(m.group(1)) < 0:
-            self.loaded = False
-            return {"ok": False, "message": "Could not talk to KWin (is this KDE Plasma?). "
-                    "You can still hide a window manually: right-click its title bar → More Actions → Exclude from Capture."}
+            return "Could not talk to KWin (is this KDE Plasma?)."
         if self._busctl(f"/Scripting/Script{m.group(1)}", "org.kde.kwin.Script", "run") is None:
-            self.loaded = False
-            return {"ok": False, "message": "KWin loaded the script but would not run it."}
-        self.loaded = True
+            return "KWin loaded the script but would not run it."
+        return ""
+
+    def enable(self) -> dict:
+        problem = self._start(SCRIPT)
+        self.loaded = not problem
+        if problem:
+            return {"ok": False, "message": f"{problem} You can still hide a window manually: "
+                    "right-click its title bar → More Actions → Exclude from Capture."}
         return {"ok": True, "message": "NOVA windows are hidden from screen capture and sharing."}
 
     def disable(self) -> dict:
-        self._busctl("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", PLUGIN)
+        """Stop hiding NOVA, right now: windows that are already open are handed back to normal as well."""
+        if not self.loaded:
+            return {"ok": True, "message": "NOVA windows are visible to screen capture."}
+        problem = self._start(RELEASE_SCRIPT)
+        self._unload()
         self._path.unlink(missing_ok=True)
+        if problem:
+            return {"ok": False, "message": f"{problem} Open windows may stay hidden until NOVA restarts, or use "
+                    "right-click → More Actions → Exclude from Capture on them."}
         self.loaded = False
-        return {"ok": True, "message": "NOVA windows are visible to screen capture again (restart NOVA to re-apply to open windows)."}
+        return {"ok": True, "message": "NOVA windows are visible to screen capture again."}

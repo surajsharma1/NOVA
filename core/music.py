@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 from core.deps import resolve
+from core.mpris import BUS_NAME as NOVA_BUS
 
 BUS_NAME = re.compile(r"^org\.mpris\.MediaPlayer2\.[A-Za-z0-9_.-]{1,120}$")
 OBJ, PLAYER = "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player"
@@ -128,8 +129,8 @@ class MusicClient:
         except MusicError:
             return []
         names = [ln.split()[0] for ln in out.splitlines() if ln.split()]
-        # NOVA's own web view announces itself as a media player (chromium.instance<pid>); it isn't one to control
-        return [n for n in names if BUS_NAME.match(n) and not n.endswith(f".chromium.instance{os.getpid()}")]
+        # NOVA's own web view (chromium.instance<pid>) and NOVA's built-in player (shown as "My folder") aren't external players
+        return [n for n in names if BUS_NAME.match(n) and n != NOVA_BUS and not n.endswith(f".chromium.instance{os.getpid()}")]
 
     def player(self):
         buses = self.buses()

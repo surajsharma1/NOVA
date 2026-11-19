@@ -1,5 +1,6 @@
 import os
 import stat
+from pathlib import Path
 from types import SimpleNamespace as R
 
 import pytest
@@ -81,3 +82,48 @@ def test_install_runs_and_reports(tmp_path):
     d._run = lambda cmd, **kw: R(returncode=1, stderr="boom\nE: failed", stdout="")
     d._do_install("cryfs", d.command("cryfs"))
     assert d.install_status()["state"] == "failed" and "E: failed" in d.install_status()["message"]
+
+
+# ---- screen capture: an entry that is "ready" when the capture helper can start, and can only be installed
+def test_screen_capture_is_ready_only_when_the_helper_check_passes():
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return R(returncode=0 if len(calls) > 1 else 1, stdout="", stderr="")
+    now = [100.0]
+    d = Deps(S(), which=lambda n: f"/usr/bin/{n}", run=run, clock=lambda: now[0])
+    assert d.find("screen-capture") is None and calls[0][-1] == "--check" and calls[0][1].endswith("nova_capture.py")
+    assert d.find("screen-capture") is None and len(calls) == 1                 # the answer is kept for a few seconds
+    now[0] += 11
+    assert d.find("screen-capture") == "ready" and len(calls) == 2
+    it = d.item("screen-capture")
+    assert it["installOnly"] and it["found"] == "ready" and not d.item("docker")["installOnly"]
+
+
+def test_screen_capture_install_uses_fixed_packages_and_rechecks(tmp_path):
+    state, seen = {"ready": False}, []
+
+    def run(cmd, **kw):
+        seen.append(cmd)
+        if cmd[0] == "pkexec":
+            state["ready"] = True
+            return R(returncode=0, stdout="", stderr="")
+        return R(returncode=0 if state["ready"] else 1, stdout="", stderr="")
+    d = Deps(S(), which=lambda n: f"/usr/bin/{n}" if n in ("zypper", "pkexec") else None, run=run, clock=lambda: 0.0)
+    assert d.find("screen-capture") is None
+    assert d.command("screen-capture") == ["pkexec", "zypper", "--non-interactive", "install", "typelib-1_0-Gst-1_0",
+                                           "gstreamer-plugin-pipewire", "gstreamer-plugins-good", "gstreamer-plugins-base"]
+    d._lock.acquire()
+    d._do_install("screen-capture", d.command("screen-capture"))
+    assert d.install_status()["state"] == "done" and d.find("screen-capture") == "ready"      # not served from the old cached "no"
+
+
+def test_screen_capture_cannot_be_located_by_hand():
+    with pytest.raises(DepsError, match="nothing to locate"):
+        Deps(S()).locate("screen-capture", "/usr/bin/python3")
+
+
+def test_capture_helper_has_a_check_mode_and_lists_what_it_needs():
+    src = (Path(__file__).resolve().parent.parent / "capture" / "nova_capture.py").read_text()
+    assert '"--check" in argv' in src and all(e in src for e in ("pipewiresrc", "vp8enc", "webmmux"))

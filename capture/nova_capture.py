@@ -3,13 +3,16 @@
 over stdin/stdout JSON lines, so a capture problem can never freeze NOVA's own window.
 
 Flow: xdg-desktop-portal ScreenCast (KDE shows its picker: a whole screen OR one window) -> PipeWire stream ->
-GStreamer -> VP8/WebM file.  commands (stdin):  {"cmd":"start","out":PATH,"fps":30}  {"cmd":"stop"}
-events (stdout): portal | recording | finished | error      Nothing is sent over any network.
+GStreamer -> VP8/WebM file.  commands (stdin):  {"cmd":"start","out":PATH,"fps":30[,"remember":true,"token":T]}  {"cmd":"stop"}
+events (stdout): portal | screen_token | recording | finished | error      Nothing is sent over any network.
+With "remember" the portal is asked to remember the chosen screen (a restore token), so the next recording needs no picker.
 
-Test modes (no desktop interaction):  --selftest SECONDS  (test pattern, full stdin/EOS path)
+Test modes (no desktop interaction):  --check               (exit 0 when every GStreamer piece recording needs is installed)
+                                      --selftest SECONDS  (test pattern, full stdin/EOS path)
                                       --portal-probe       (CreateSession+SelectSources, then closes)"""
 import json
 import os
+import re
 import sys
 import threading
 import uuid
@@ -23,6 +26,11 @@ from gi.repository import Gio, GLib, Gst  # noqa: E402
 
 PORTAL, OBJ, SC = "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.ScreenCast"
 START_TIMEOUT = 120
+TOKEN = re.compile(r"[A-Za-z0-9_.\-]{1,200}")   # what a portal restore token looks like; anything else is ignored
+
+
+# the GStreamer elements the recording pipeline (pipeline_text) is built from
+REQUIRED_ELEMENTS = ("pipewiresrc", "queue", "videorate", "videoconvert", "videoscale", "vp8enc", "webmmux", "filesink")
 
 
 def emit(**kw):
@@ -39,7 +47,7 @@ class Portal:
     def __init__(self):
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.sender = self.bus.get_unique_name()[1:].replace(".", "_")
-        self.session = None
+        self.session, self.token = None, ""
         self.cancel = threading.Event()
 
     def _request(self, method, build_args, options, timeout):
@@ -72,8 +80,9 @@ class Portal:
             raise PortalError("The desktop refused screen sharing")
         return res["results"]
 
-    def prepare(self):
-        """CreateSession + SelectSources (no dialog yet)."""
+    def prepare(self, remember=False, token=""):
+        """CreateSession + SelectSources (no dialog yet). `remember`: ask the desktop to remember the choice (persist until
+        revoked); `token` is the choice remembered last time, which lets Start skip the picker."""
         r = self._request("CreateSession", lambda o: ("(a{sv})", (o,)),
                           {"session_handle_token": GLib.Variant("s", "nova" + uuid.uuid4().hex[:12])}, 30)
         self.session = r["session_handle"]
@@ -81,7 +90,9 @@ class Portal:
                                        GLib.Variant("(ss)", (SC, "AvailableCursorModes")), GLib.VariantType("(v)"),
                                        Gio.DBusCallFlags.NONE, -1, None).unpack()[0])
         opts = {"types": GLib.Variant("u", 3),               # 1 = whole screen, 2 = one window: the picker offers both
-                "multiple": GLib.Variant("b", False), "persist_mode": GLib.Variant("u", 0)}  # ask every time
+                "multiple": GLib.Variant("b", False), "persist_mode": GLib.Variant("u", 2 if remember else 0)}   # 0 = ask every time
+        if remember and token:
+            opts["restore_token"] = GLib.Variant("s", token)
         if modes & 2:
             opts["cursor_mode"] = GLib.Variant("u", 2)       # draw the cursor into the video
         self._request("SelectSources", lambda o: ("(oa{sv})", (self.session, o)), opts, 30)
@@ -91,6 +102,7 @@ class Portal:
         r = self._request("Start", lambda o: ("(osa{sv})", (self.session, "", o)), {}, START_TIMEOUT)
         if not r.get("streams"):
             raise PortalError("Nothing was selected")
+        self.token = str(r.get("restore_token") or "")
         node, props = r["streams"][0]
         size = props.get("size") or (1920, 1080)
         res, fds = self.bus.call_with_unix_fd_list_sync(
@@ -121,16 +133,18 @@ class Capture:
     def __init__(self, loop):
         self.loop, self.portal, self.pipe, self.out, self.stopping = loop, None, None, "", False
 
-    def start_portal(self, out, fps):
+    def start_portal(self, out, fps, remember=False, token=""):
         self.out = out
-        threading.Thread(target=self._flow, args=(out, fps), daemon=True, name="portal").start()
+        threading.Thread(target=self._flow, args=(out, fps, remember, token), daemon=True, name="portal").start()
 
-    def _flow(self, out, fps):
+    def _flow(self, out, fps, remember, token):
         try:
             self.portal = Portal()
-            emit(event="portal", message="Waiting for you to pick a screen or window…")
-            self.portal.prepare()
+            emit(event="portal", message="Starting with your remembered screen…" if remember and token else "Waiting for you to pick a screen or window…")
+            self.portal.prepare(remember, token)
             fd, node, size = self.portal.choose()
+            if remember and TOKEN.fullmatch(self.portal.token):
+                emit(event="screen_token", token=self.portal.token)
             GLib.idle_add(self.begin, f"pipewiresrc fd={fd} path={node} do-timestamp=true keepalive-time=1000 resend-last=true",
                           size, fps, out)
         except (PortalError, GLib.Error) as e:
@@ -196,7 +210,9 @@ def read_commands(cap):
             continue
         if msg.get("cmd") == "start" and isinstance(msg.get("out"), str):
             fps = msg.get("fps") if isinstance(msg.get("fps"), int) and 5 <= msg["fps"] <= 60 else 30
-            GLib.idle_add(lambda o=msg["out"], f=fps: (cap.start_portal(o, f), False)[1])
+            remember = msg.get("remember") is True
+            token = msg["token"] if isinstance(msg.get("token"), str) and TOKEN.fullmatch(msg["token"]) else ""
+            GLib.idle_add(lambda o=msg["out"], f=fps, r=remember, t=token: (cap.start_portal(o, f, r, t), False)[1])
         elif msg.get("cmd") == "stop":
             GLib.idle_add(lambda: (cap.stop(), False)[1])
     GLib.idle_add(lambda: (cap.stop(), False)[1])               # NOVA went away: finish cleanly
@@ -204,6 +220,10 @@ def read_commands(cap):
 
 def main(argv):
     Gst.init(None)
+    if "--check" in argv:
+        missing = [name for name in REQUIRED_ELEMENTS if Gst.ElementFactory.find(name) is None]
+        print(json.dumps({"ok": not missing, "missing": missing}), flush=True)
+        return 1 if missing else 0
     loop = GLib.MainLoop()
     if "--portal-probe" in argv:                      # replies are delivered by the main loop, so work off-thread
         def probe():

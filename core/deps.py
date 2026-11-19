@@ -8,8 +8,26 @@ import shlex
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 
+
+
+CAPTURE_HELPER = Path(__file__).resolve().parent.parent / "capture" / "nova_capture.py"
+
+
+def system_python() -> str:
+    """The system python3 (the one that has GStreamer and PipeWire bindings); the capture helper must run under it."""
+    return "/usr/bin/python3" if os.access("/usr/bin/python3", os.X_OK) else (shutil.which("python3") or "python3")
+
+
+def capture_ready(run=subprocess.run) -> bool:
+    """True when the capture helper can start here: GStreamer's Python bindings and every plugin recording uses are installed."""
+    try:
+        r = run([system_python(), str(CAPTURE_HELPER), "--check"], capture_output=True, text=True, timeout=8, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
 
 
 class DepsError(ValueError):
@@ -17,7 +35,9 @@ class DepsError(ValueError):
 
 
 ApiError = DepsError
+PROBE_TTL_S = 10
 # id -> what it is for, the program names to look for, and the package per package manager.
+# An entry with "probe" is not a single program: it is "ready" when that check passes (and can only be installed, not located).
 CATALOG = {
     "docker": {"label": "Docker", "purpose": "Containers page and Home summary", "exes": ["docker"],
                "pkg": {"zypper": ["docker"], "apt": ["docker.io"], "dnf": ["docker"], "pacman": ["docker"]},
@@ -30,6 +50,12 @@ CATALOG = {
                "after": "On openSUSE this may need the Packman repository for full codec support."},
     "pactl": {"label": "PulseAudio tools (pactl)", "purpose": "Choosing audio sources for recording", "exes": ["pactl"],
               "pkg": {"zypper": ["pulseaudio-utils"], "apt": ["pulseaudio-utils"], "dnf": ["pulseaudio-utils"], "pacman": ["libpulse"]}, "after": ""},
+    "screen-capture": {"label": "Screen capture (GStreamer)", "purpose": "Screen recording in Meeting", "exes": [], "probe": capture_ready,
+                       "pkg": {"zypper": ["typelib-1_0-Gst-1_0", "gstreamer-plugin-pipewire", "gstreamer-plugins-good", "gstreamer-plugins-base"],
+                               "apt": ["gir1.2-gstreamer-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-base"],
+                               "dnf": ["gstreamer1", "pipewire-gstreamer", "gstreamer1-plugins-good", "gstreamer1-plugins-base"],
+                               "pacman": ["gstreamer", "gst-plugin-pipewire", "gst-plugins-good", "gst-plugins-base", "python-gobject"]},
+                       "after": "Pick a screen once in the Meeting recorder, and NOVA can remember it."},
     "xdg-open": {"label": "xdg-utils", "purpose": "Opening files and folders in other apps", "exes": ["xdg-open"],
                  "pkg": {"zypper": ["xdg-utils"], "apt": ["xdg-utils"], "dnf": ["xdg-utils"], "pacman": ["xdg-utils"]}, "after": ""},
 }
@@ -44,8 +70,10 @@ def _executable(p: str) -> bool:
 
 
 class Deps:
-    def __init__(self, settings=None, which=shutil.which, run=subprocess.run):
-        self._settings, self._which, self._run = settings, which, run
+    def __init__(self, settings=None, which=shutil.which, run=subprocess.run, clock=time.monotonic):
+        self._settings, self._which, self._run, self._clock = settings, which, run, clock
+        self._probed = {}      # id -> (when, ready): running a check starts a program, so the answer is kept for a few seconds
+        self._probe_lock = threading.Lock()    # callers arriving together share one check instead of each starting a program
         self._job = {"id": "", "state": "idle", "message": ""}
         self._lock = threading.Lock()
 
@@ -60,8 +88,18 @@ class Deps:
         """Full path of a catalog program, or None. A location the person chose wins over the system's."""
         if dep not in CATALOG:
             return None
+        if "probe" in CATALOG[dep]:
+            return "ready" if self._probe(dep) else None
         return self._custom(dep) or self._which(CATALOG[dep]["exes"][0]) or next(
             (str(Path(d).expanduser() / CATALOG[dep]["exes"][0]) for d in EXTRA_DIRS if _executable(str(Path(d).expanduser() / CATALOG[dep]["exes"][0]))), None)
+
+    def _probe(self, dep: str) -> bool:
+        with self._probe_lock:
+            at, ready = self._probed.get(dep, (None, False))
+            if at is None or self._clock() - at > PROBE_TTL_S:
+                ready = bool(CATALOG[dep]["probe"](self._run))
+                self._probed[dep] = (self._clock(), ready)
+            return ready
 
     def which(self, name: str):
         """Drop-in for shutil.which: honours a chosen location for catalog programs, and finds helper programs that sit
@@ -99,6 +137,8 @@ class Deps:
     def locate(self, dep: str, path) -> dict:
         """Remember where the person says the program is (a file, or the folder that contains it)."""
         self._known(dep)
+        if "probe" in CATALOG[dep]:
+            raise ApiError("There is nothing to locate for this one. Install it instead.")
         if not isinstance(path, str) or not path.strip() or "\0" in path or len(path) > 4096:
             raise ApiError("Enter the full path")
         p = os.path.expanduser(path.strip())
@@ -139,7 +179,7 @@ class Deps:
         path = self.find(dep)
         return {"id": dep, "label": c["label"], "purpose": c["purpose"], "found": path, "custom": bool(self._custom(dep)),
                 "canInstall": bool(cmd and self._which("pkexec")), "command": "sudo " + shlex.join(cmd[1:]) if cmd else "",
-                "note": c["after"]}
+                "note": c["after"], "installOnly": "probe" in c}
 
     def list(self) -> list:
         return [self.item(d) for d in CATALOG]
@@ -161,13 +201,15 @@ class Deps:
     def _do_install(self, dep: str, cmd: list) -> None:
         try:
             r = self._run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900)
+            self._probed.clear()                 # what is installed has just changed
             if r.returncode == 126 or r.returncode == 127 and "dismissed" in (r.stderr or ""):
                 msg = "The password prompt was cancelled."
             elif r.returncode != 0:
                 tail = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [""]
                 msg = f"The install did not finish (code {r.returncode}). {tail[0][:160]}"
             elif not self.find(dep):
-                msg = "Installed, but NOVA still can't find it. Use Locate to point NOVA at it."
+                msg = ("Installed, but it still can't start here. Restart NOVA and try again." if "probe" in CATALOG[dep]
+                       else "Installed, but NOVA still can't find it. Use Locate to point NOVA at it.")
             else:
                 self._job = {"id": dep, "state": "done", "message": f"{CATALOG[dep]['label']} is installed."}
                 return

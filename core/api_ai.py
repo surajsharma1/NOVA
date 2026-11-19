@@ -4,6 +4,7 @@ import time
 
 from core import ai as ai_mod
 from core.ai import AiError, AiService, ModelResolver, PROVIDERS, list_models_info, validate_config
+from core.answers import AnswerPrefs, AutoAnswer
 from core.bridge import ApiError, _bool, _int, _str
 from core.recording import discover_audio
 from core.transcribe import Dictation, ListenService, TranscriptBuffer, make_stt
@@ -47,10 +48,13 @@ def register(reg, db, settings, secrets, meeting, buffer=None, ai_service=None, 
                        (sid, q, a, time.time()))
 
     resolver = ModelResolver(settings, secrets, lister or list_models_info)
-    ai = ai_service or AiService(config, secrets, context, buffer.tail, on_exchange, resolver=resolver)
+    answer_prefs = AnswerPrefs(settings)
+    ai = ai_service or AiService(config, secrets, context, buffer.tail, on_exchange, resolver=resolver,
+                                 style_fn=lambda: answer_prefs.get()["length"])
     stt_factory = lambda: make_stt(config(), secrets, resolver=resolver)  # noqa: E731
     listen = listen or ListenService(stt_factory, discover_audio, buffer)
     dictation = dictation or Dictation(stt_factory, discover_audio)
+    AutoAnswer(answer_prefs, buffer, ai, lambda: any(listen.state()["listening"].values()))
 
     def provider_row(k, v, cfg):
         e = resolver.entry(k)
@@ -129,7 +133,10 @@ def register(reg, db, settings, secrets, meeting, buffer=None, ai_service=None, 
     reg("ai.send", lambda p: {"jobId": ai.send(_str(p, "text"), bool(p.get("transcript", False)))})
     reg("ai.poll", lambda p: ai.poll(_int(p, "jobId")))
     reg("ai.stop", lambda p: ai.stop(_int(p, "jobId")))
+    reg("ai.current", lambda p: ai.current())
     reg("ai.clear", lambda p: ai.clear())
+    reg("ai.answerPrefs.get", lambda p: answer_prefs.get())
+    reg("ai.answerPrefs.set", lambda p: answer_prefs.set(p.get("prefs")))
     reg("ai.history", lambda p: ai.history)
     # live transcription ("Them" = system sound, "Me" = microphone) + one-shot dictation
     reg("ai.listen.start", lambda p: listen.start(bool(p.get("them", True)), bool(p.get("me", False))))
@@ -137,7 +144,6 @@ def register(reg, db, settings, secrets, meeting, buffer=None, ai_service=None, 
     reg("ai.listen.state", lambda p: listen.state())
     reg("ai.transcript", lambda p: {"lines": buffer.lines(_int(p, "since") if "since" in p else 0), "total": buffer.total()})
     reg("ai.transcript.clear", lambda p: buffer.clear())
-    reg("ai.questions", lambda p: {"questions": buffer.questions(min(_int(p, "limit"), 20) if "limit" in p else 5)})
     reg("ai.dictate.start", lambda p: {"jobId": dictation.start()})
     reg("ai.dictate.poll", lambda p: dictation.poll(_int(p, "jobId")))
     reg("ai.dictate.stop", lambda p: dictation.stop(_int(p, "jobId")))

@@ -25,14 +25,26 @@ PROVIDERS = {
 DEFAULT_CONFIG = {"provider": "openrouter", "models": {}, "customBase": "", "fallback": True,
                   "stt": {"provider": "groq", "model": "", "language": ""},   # "" = choose automatically
                   "saveToNotes": True, "saveTranscript": False}
-SYSTEM_PROMPT = (
-    "You are a discreet real-time meeting copilot for the user. You may see the meeting title, agenda, the user's "
-    "prep notes, their live notes and a transcript where 'Them' is the other side and 'Me' is the user. "
-    "Answer briefly and concretely (about 120 words unless asked for more). When asked what was asked in the meeting, "
-    "find the most recent question from 'Them', then reply in plain text (no markdown symbols) as three short lines: "
-    "'Question: ' the question in clear words; 'What it means: ' a plain explanation of what they want to know; "
-    "'Answer: ' a short direct answer. Do not give advice about what to avoid or how to behave. Use only the provided "
-    "context and general knowledge; say so when you are unsure rather than inventing facts.")
+BUSY = "Still answering the previous question"
+ANSWER_STYLES = ("brief", "detailed")
+_PROMPT = (
+    "You are a discreet real-time copilot for the user during job interviews and work meetings. You may see the meeting "
+    "title, agenda, the user's prep notes, their live notes and a transcript where 'Them' is the other side and 'Me' is the user. "
+    "The user's message is usually a question 'Them' just asked (speech-to-text can mishear words, so use the transcript and the "
+    "context to work out what was really meant) or something the user typed. "
+    "Write the answer the user can say aloud: professional, confident and specific to the question and to the context you were "
+    "given, in the first person, with no filler and no markdown symbols. Never invent facts about the user: when the context does "
+    "not say, answer in general terms or say what is unknown. Do not give advice about how to behave. ")
+_FORMATS = {
+    "brief": "Reply in plain text as two lines: 'Question: ' the question in clear words; 'Answer: ' two or three sentences, "
+             "about 45 words at most.",
+    "detailed": "Reply in plain text as three lines: 'Question: ' the question in clear words; 'What it means: ' one plain "
+                "sentence on what they want to know; 'Answer: ' a complete answer of about 90 words at most.",
+}
+
+
+def system_prompt(style: str = "brief") -> str:
+    return _PROMPT + _FORMATS.get(style, _FORMATS["brief"])
 
 
 UA = "NOVA/1.0 (local desktop app)"   # providers behind Cloudflare reject urllib's default agent with 403/1010
@@ -258,8 +270,8 @@ class AiService:
     MAX_HISTORY = 20
 
     def __init__(self, get_config, secrets, context_fn=lambda: "", transcript_fn=lambda n: "",
-                 on_exchange=lambda q, a: None, stream=chat_stream, resolver=None):
-        self._cfg, self._secrets, self._context, self._tail = get_config, secrets, context_fn, transcript_fn
+                 on_exchange=lambda q, a: None, stream=chat_stream, resolver=None, style_fn=lambda: "brief"):
+        self._cfg, self._secrets, self._context, self._tail, self._style = get_config, secrets, context_fn, transcript_fn, style_fn
         self._resolver = resolver
         self._on_exchange, self._stream = on_exchange, stream
         self.history, self._jobs, self._lock, self._next = [], {}, threading.Lock(), 1
@@ -284,13 +296,13 @@ class AiService:
             raise AiError("auth", "Add an API key first (Assistant → Setup)")
         with self._lock:
             if any(j["status"] == "running" for j in self._jobs.values()):
-                raise AiError("bad", "Still answering the previous question")
+                raise AiError("bad", BUSY)
             jid, self._next = self._next, self._next + 1
-            job = {"status": "running", "text": "", "error": "", "provider": "", "model": "", "stop": threading.Event()}
+            job = {"status": "running", "text": "", "error": "", "provider": "", "model": "", "stop": threading.Event(), "question": text}
             self._jobs[jid] = job
         ctx = self._context()
         tr = self._tail(3500) if use_transcript else ""
-        system = SYSTEM_PROMPT + (f"\n\n--- Meeting context ---\n{ctx}" if ctx else "") + \
+        system = system_prompt(self._style()) + (f"\n\n--- Meeting context ---\n{ctx}" if ctx else "") + \
                  (f"\n\n--- Recent transcript ---\n{tr}" if tr else "")
         messages = [{"role": "system", "content": system}, *self.history[-self.MAX_HISTORY:],
                     {"role": "user", "content": text}]
@@ -339,6 +351,11 @@ class AiService:
             self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": job["text"]}]
             self.history = self.history[-self.MAX_HISTORY * 2:]
             self._on_exchange(question, job["text"])
+
+    def current(self):
+        """The answer being written right now (whoever asked for it), as {jobId, question}; None when idle."""
+        with self._lock:
+            return next(({"jobId": jid, "question": j["question"]} for jid, j in self._jobs.items() if j["status"] == "running"), None)
 
     def poll(self, jid: int) -> dict:
         j = self._jobs.get(jid)

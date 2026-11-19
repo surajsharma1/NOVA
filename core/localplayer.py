@@ -6,7 +6,8 @@ import math
 import random
 
 LOOPS = ("None", "Track", "Playlist")
-MAX_SKIPS = 20           # unplayable files skipped in a row before giving up
+DEVICE_CHECK_MS = 2000   # how often to re-check which output is the system default
+MAX_SKIPS = 20          # unplayable files skipped in a row before giving up
 
 
 class PlayQueue:
@@ -88,12 +89,18 @@ class PlayQueue:
         return self.current
 
 
+def output_to_switch_to(default_id, current_id):
+    """The device id the player should move to, or None when it is already on the system's default output (or none exists).
+    Qt keeps an audio output on the device it was created with, so a Bluetooth headset that connects later gets no sound."""
+    return default_id if default_id and default_id != current_id else None
+
+
 class LocalPlayer:
     """Qt side. Commands may come from any thread (they are queued onto the GUI thread); state() returns the latest snapshot."""
 
     def __init__(self, library, parent=None):
         from PySide6.QtCore import QObject, QTimer, QUrl, Signal
-        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 
         outer = self
 
@@ -110,6 +117,10 @@ class LocalPlayer:
         self._player = QMediaPlayer(self._worker)
         self._out = QAudioOutput(self._worker)
         self._player.setAudioOutput(self._out)
+        # follow the system's default output: Bluetooth headsets connect and disconnect while NOVA is running
+        self._devices = QMediaDevices(self._worker)
+        self._devices.audioOutputsChanged.connect(self._follow_default_output)
+        self._follow_default_output()
         self._volume, self._error, self._skips = 1.0, "", 0
         self._snap = self._build_state()
         self._player.mediaStatusChanged.connect(self._on_status)
@@ -119,6 +130,11 @@ class LocalPlayer:
         self._timer.setInterval(250)
         self._timer.timeout.connect(self._publish)
         self._timer.start()
+        # some Qt backends don't signal a changed default (only a changed list), so also re-check now and then
+        self._device_timer = QTimer(self._worker)
+        self._device_timer.setInterval(DEVICE_CHECK_MS)
+        self._device_timer.timeout.connect(self._follow_default_output)
+        self._device_timer.start()
 
     # ---- public (any thread)
     def command(self, name: str, value=None) -> None:
@@ -130,7 +146,9 @@ class LocalPlayer:
     # ---- GUI thread
     def _handle(self, name: str, value) -> None:
         q, p = self._q, self._player
-        if name == "Play":
+        if name == "Play" and value is None:
+            self._resume()
+        elif name == "Play":
             self._refresh_queue()
             if q.jump(value):
                 self._skips = 0
@@ -140,23 +158,15 @@ class LocalPlayer:
         elif name == "PlayPause":
             if p.playbackState() == self._State.PlayingState:
                 p.pause()
-            elif not p.source().isEmpty() and q.current is not None:
-                p.play()
             else:
-                self._refresh_queue()
-                first = q.start()
-                if first:
-                    self._skips = 0
-                    self._load(first)
-                else:
-                    self._error = "No songs found yet. Add a music folder in Settings."
+                self._resume()
         elif name == "Pause":
             p.pause()
         elif name == "Stop":
             p.stop()
         elif name in ("Next", "Previous"):
             if p.source().isEmpty():
-                self._handle("PlayPause", None)
+                self._resume()
             elif name == "Previous" and p.position() > 3000:
                 p.setPosition(0)
             else:
@@ -174,6 +184,29 @@ class LocalPlayer:
         elif name == "Loop" and value in LOOPS:
             q.loop = value
         self._publish()
+
+    def _follow_default_output(self) -> None:
+        """Move the sound to the system's current default output (e.g. a Bluetooth headset that just connected)."""
+        default = self._devices.defaultAudioOutput()
+        target = output_to_switch_to(bytes(default.id()), bytes(self._out.device().id()))
+        if target is not None:
+            self._out.setDevice(default)
+
+    def _resume(self) -> None:
+        """Keep playing the current song, or start the first one when nothing has been chosen yet. Does nothing while playing."""
+        p, q = self._player, self._q
+        if p.playbackState() == self._State.PlayingState:
+            return
+        if not p.source().isEmpty() and q.current is not None:
+            p.play()
+            return
+        self._refresh_queue()
+        first = q.start()
+        if first:
+            self._skips = 0
+            self._load(first)
+        else:
+            self._error = "No songs found yet. Add a music folder in Settings."
 
     def _refresh_queue(self) -> None:
         self._q.set_ids([t["id"] for t in self._lib.tracks_in_order()])
@@ -237,5 +270,5 @@ def valid_command(name, value) -> bool:
     num = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
     if name in ("PlayPause", "Pause", "Stop", "Next", "Previous"):
         return True
-    return ((name == "Play" and isinstance(value, str) and 0 < len(value) <= 40) or (name == "SetPosition" and num and value >= 0)
+    return ((name == "Play" and (value is None or isinstance(value, str) and 0 < len(value) <= 40)) or (name == "SetPosition" and num and value >= 0)
             or (name == "Volume" and num) or (name == "Shuffle" and isinstance(value, bool)) or (name == "Loop" and value in LOOPS))

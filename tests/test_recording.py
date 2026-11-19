@@ -220,3 +220,48 @@ def test_api_without_recorder_reports_friendly_error():
     r = api.call("recording.start", {"mode": "screen", "audio": "none"})
     assert r["ok"] is False and "not available" in r["error"]
     assert api.call("recording.state", {})["data"]["status"] == "idle"
+
+
+# ---- the folder recordings are saved to
+def test_recordings_folder_can_be_chosen_created_and_reset(tmp_path, monkeypatch):
+    from core import recording as R
+    monkeypatch.setattr(R, "_chosen_dir", None)
+    monkeypatch.setattr(R, "DEFAULT_RECORDINGS", tmp_path / "default")
+    monkeypatch.delenv("NOVA_MEETINGS_DIR", raising=False)
+    assert R.recordings_dir() == tmp_path / "default"
+    assert R.set_recordings_dir(str(tmp_path / "my" / "videos")) == tmp_path / "my" / "videos"
+    assert R.recordings_dir() == tmp_path / "my" / "videos" and (tmp_path / "my" / "videos").is_dir()
+    assert R.new_paths(1, "Interview")["final"].startswith(str(tmp_path / "my" / "videos"))      # new recordings use it
+    assert R.set_recordings_dir("") is None and R.recordings_dir() == tmp_path / "default"
+
+
+def test_unusable_recordings_folders_are_refused_in_plain_words(tmp_path, monkeypatch):
+    from core import recording as R
+    monkeypatch.setattr(R, "_chosen_dir", None)
+    (tmp_path / "file").write_text("x")
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o500)
+    for bad in ("relative/folder", str(tmp_path / "file" / "inside"), "a\0b", 5, str(locked)):
+        with pytest.raises(R.RecordingError):
+            R.set_recordings_dir(bad)
+    assert R._chosen_dir is None
+
+
+def test_settings_api_saves_the_recordings_folder_and_falls_back_if_it_vanishes(tmp_path, monkeypatch):
+    from core import recording as R
+    from core.api import build_dispatcher
+    from core.db import Database
+    from core.secrets import SecretStore
+    monkeypatch.setattr(R, "_chosen_dir", None)
+    monkeypatch.setattr(R, "DEFAULT_RECORDINGS", tmp_path / "default")
+    db = Database(":memory:")
+    api = build_dispatcher(db, secrets=SecretStore())
+    chosen = tmp_path / "chosen"
+    r = api.call("settings.set", {"key": "recordings_dir", "value": str(chosen)})
+    assert r["data"]["recordings_dir"] == str(chosen) and r["data"]["recordings_dir_custom"] and chosen.is_dir()
+    bad = api.call("settings.set", {"key": "recordings_dir", "value": "nope/relative"})
+    assert not bad["ok"] and "full folder path" in bad["error"] and api.call("settings.getAll", {})["data"]["recordings_dir"] == str(chosen)
+    chosen.rmdir()
+    db_settings_api = build_dispatcher(db, secrets=SecretStore())        # a restart with the saved folder gone: it is recreated
+    assert db_settings_api.call("settings.getAll", {})["data"]["recordings_dir"] == str(chosen)
+    assert api.call("settings.set", {"key": "recordings_dir", "value": ""})["data"]["recordings_dir_custom"] is False

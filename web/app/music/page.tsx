@@ -7,6 +7,7 @@ import { Visualizer } from "@/components/Visualizer";
 import { FolderPicker } from "@/components/FolderPicker";
 import { LibraryList } from "@/components/music/LibraryList";
 import { useLocalPlayer } from "@/components/music/useLocalPlayer";
+import { useBluetooth } from "@/components/music/useBluetooth";
 import { Empty, Label, Page, Tag } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { mmss, useInterval } from "@/lib/hooks";
@@ -86,6 +87,7 @@ export default function MusicPage() {
   const [mode, setMode] = useState<"system" | "folder">("system");
   const [pick, setPick] = useState(false);
   const local = useLocalPlayer();
+  const bluetooth = useBluetooth().status?.devices ?? [];
   const folder = mode === "folder";
   // Cover of the song NOVA is playing itself (the system-player cover comes from the player, see poll())
   const [lart, setLart] = useState<string | null>(null);
@@ -142,6 +144,7 @@ export default function MusicPage() {
           ))}
         </div>
       )}
+      {bluetooth.length > 0 && <Tag tone="accent">🎧 {bluetooth.map((d) => d.name).join(", ")}</Tag>}
       <Tag tone={playing ? "ok" : "muted"}>{!v.online ? "No player" : v.status}</Tag>
       {v.online && (
         <button onClick={() => setPanel(!panel)} aria-pressed={panel} aria-label="Customize the visualizer" title="Customize"

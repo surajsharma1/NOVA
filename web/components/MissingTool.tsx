@@ -5,7 +5,7 @@ import { Button } from "./Button";
 import { FolderPicker } from "./FolderPicker";
 import { inputCls } from "./ui";
 
-export type Dep = { id: string; label: string; purpose: string; found: string | null; custom: boolean; canInstall: boolean; command: string; note: string };
+export type Dep = { id: string; label: string; purpose: string; found: string | null; custom: boolean; canInstall: boolean; command: string; note: string; installOnly: boolean };
 type Job = { id: string; state: "idle" | "running" | "done" | "failed"; message: string };
 
 /** Everything the person can do about a program NOVA can't find: install it, let NOVA search for it, or point to it.
@@ -49,16 +49,18 @@ export function MissingTool({ id, onFixed, compact = false }: { id: string; onFi
   const running = job?.state === "running";
   return (
     <div className={`grid gap-3 ${compact ? "" : "mt-3"}`}>
-      {dep.found ? (
+      {dep.found && dep.installOnly ? (
+        <p className="text-[13px] text-muted">Ready to use.</p>
+      ) : dep.found ? (
         <p className="text-[13px] text-muted">Found at <code className="select-all">{dep.found}</code>{dep.custom ? " (your choice)" : ""}.{" "}
           {dep.custom && <button className="cursor-pointer underline" onClick={() => run(api("deps.forget", { id }))}>Use the system one</button>}</p>
       ) : (
         <>
-          <p className="text-[13px] text-muted">{dep.label} is needed for: {dep.purpose}. NOVA can’t find it on this computer.</p>
+          <p className="text-[13px] text-muted">{dep.label} is needed for: {dep.purpose}. {dep.installOnly ? "It isn’t set up on this computer yet." : "NOVA can’t find it on this computer."}</p>
           <div className="flex flex-wrap gap-2">
             {dep.canInstall && <Button kind="primary" disabled={running} onClick={install}>{running ? "Installing…" : `Install ${dep.label}`}</Button>}
-            <Button disabled={running} onClick={search}>Find it for me</Button>
-            <Button disabled={running} onClick={() => setOpen((o) => !o)}>Locate…</Button>
+            {!dep.installOnly && <Button disabled={running} onClick={search}>Find it for me</Button>}
+            {!dep.installOnly && <Button disabled={running} onClick={() => setOpen((o) => !o)}>Locate…</Button>}
             {dep.command && <Button disabled={running} onClick={copy}>Copy install command</Button>}
           </div>
           {dep.canInstall && <p className="text-[12px] text-muted/80">Install asks for your administrator password and runs: <code className="select-all">{dep.command}</code></p>}

@@ -3,14 +3,11 @@ Always on top and hidden from screen capture (see core/kwin.py). Talks to NOVA o
 dispatcher the web UI uses, so both windows always show the same meeting and the same chat."""
 import html
 
-from PySide6.QtCore import QEvent, QTimer, Qt
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton, QTextBrowser, QVBoxLayout,
-                               QWidget)
+from PySide6.QtCore import QEvent, QSize, QTimer, Qt
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton, QSizeGrip, QSizePolicy, QTextBrowser,
+                               QVBoxLayout, QWidget)
 
 from core.kwin import PILL_TITLE
-
-ASK_LAST = ("What was the last question asked by Them in this conversation? Reply as three short plain-text lines: "
-            "Question: (the question in clear words) / What it means: (explain what they are asking) / Answer: (a short direct answer).")
 
 STYLE = """
 /* glass: a tinted translucent body, a bright edge and glass-like buttons (the compositor does not blur behind this window) */
@@ -46,8 +43,13 @@ def _esc(text: str) -> str:
     return html.escape(text).replace("\n", "<br>")
 
 
+FONT_STEP, FONT_MIN, FONT_MAX = 2, 12, 32
+WINDOW_MAX = 16777215                  # Qt's "no maximum size"
+
+
 class Pill(QWidget):
     PANEL_W = 400
+    AI_MIN, AI_START = QSize(420, 380), QSize(520, 560)   # the AI panel can be dragged to any larger size
 
     def __init__(self, api, recording_state):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
@@ -58,9 +60,11 @@ class Pill(QWidget):
         self.setWindowTitle(PILL_TITLE)   # the KWin script finds the pill by this exact title
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setStyleSheet(STYLE)
-        outer = QVBoxLayout(self)
+        self._ai_size = self.AI_START      # the size the AI panel was last dragged to (kept while NOVA runs)
+        self._outer = QVBoxLayout(self)
+        outer = self._outer
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)  # the window always hugs its content
+        outer.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)  # without the AI panel the window hugs its content
         frame = QFrame()
         frame.setObjectName("pill")
         outer.addWidget(frame)
@@ -88,7 +92,7 @@ class Pill(QWidget):
 
         self.notes_panel = self._panel(col, 150)
         self.notes_view = self.notes_panel.findChild(QTextBrowser)
-        self.ai_panel = self._panel(col, 210)
+        self.ai_panel = self._panel(col, 210, resizable=True)
         self.ai_view = self.ai_panel.findChild(QTextBrowser)
         self.ai_info = QLabel("")
         self.ai_info.setObjectName("hint")
@@ -97,14 +101,20 @@ class Pill(QWidget):
         ask = QHBoxLayout()
         self.ask = QLineEdit(placeholderText="Ask the AI…")
         self.ask.setMinimumWidth(150)
-        self.send, self.last_q, self.listen = QPushButton("Send"), QPushButton("What was asked?"), QPushButton("Listen")
-        self.listen.setCheckable(True)
+        self.send, self.listen = QPushButton("Send"), QPushButton("Listen")
+        self.auto = QPushButton("Auto-answer")
+        self.smaller, self.larger = QPushButton("A−"), QPushButton("A+")
+        for b in (self.listen, self.auto):
+            b.setCheckable(True)
+        self.auto.setToolTip("Answer questions from the call by itself (speed and length: NOVA → Settings → Answers)")
         for w in (self.ask, self.send):
             ask.addWidget(w)
         self.ai_panel.layout().addLayout(ask)
         extra = QHBoxLayout()
-        extra.addWidget(self.last_q)
-        extra.addWidget(self.listen)
+        for w in (self.listen, self.auto, self.smaller, self.larger):
+            extra.addWidget(w)
+        extra.addStretch(1)
+        extra.addWidget(QSizeGrip(self), 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)   # drag to resize
         self.ai_panel.layout().addLayout(extra)
 
         self.pause.clicked.connect(self._toggle_pause)
@@ -116,9 +126,10 @@ class Pill(QWidget):
         self.edit.installEventFilter(self)
         self.ask.returnPressed.connect(lambda: self._ask(self.ask.text()))
         self.send.clicked.connect(lambda: self._ask(self.ask.text()))
-        self.last_q.clicked.connect(lambda: self._ask(
-            ASK_LAST, True))
         self.listen.toggled.connect(self._toggle_listen)
+        self.auto.toggled.connect(lambda on: self._set_prefs(auto=on))
+        self.smaller.clicked.connect(lambda: self._set_prefs(fontSize=self._prefs()["fontSize"] - FONT_STEP))
+        self.larger.clicked.connect(lambda: self._set_prefs(fontSize=self._prefs()["fontSize"] + FONT_STEP))
 
         self._timer = QTimer(self, interval=500)
         self._timer.timeout.connect(self.refresh)
@@ -130,16 +141,20 @@ class Pill(QWidget):
         self.refresh()
 
     @staticmethod
-    def _panel(col, height):
+    def _panel(col, height, resizable=False):
         f = QFrame()
         f.setObjectName("panel")
-        f.setFixedWidth(Pill.PANEL_W)
         v = QVBoxLayout(f)
         v.setContentsMargins(8, 6, 8, 6)
         b = QTextBrowser()
         b.setOpenLinks(False)
         b.setOpenExternalLinks(False)
-        b.setFixedHeight(height)
+        if resizable:                       # follows the window, which the user can drag to any size
+            b.setMinimumHeight(height)
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        else:
+            f.setFixedWidth(Pill.PANEL_W)
+            b.setFixedHeight(height)
         v.addWidget(b)
         f.hide()
         col.addWidget(f)
@@ -168,6 +183,7 @@ class Pill(QWidget):
             for b in (self.notes_btn, self.ai_btn):
                 b.blockSignals(True); b.setChecked(False); b.blockSignals(False)
             self.notes_panel.hide(); self.ai_panel.hide()
+            self._fit_window()
             self._disarm_stop()
         rec = self._rec_state()["status"] == "recording"
         self.dot.setStyleSheet(f"color: {'#FF5C6C' if rec else '#3DD68C' if st['state'] == 'running' else '#B4BBD0'};")
@@ -179,6 +195,8 @@ class Pill(QWidget):
             self._render_notes(st)
         if self.ai_panel.isVisible():
             self._render_info()
+            self._follow_backend_answer()
+            self.auto.blockSignals(True); self.auto.setChecked(self._prefs()["auto"]); self.auto.blockSignals(False)
         if self._hold:
             return
         if (active or self._note_mode) and not self.isVisible():
@@ -235,6 +253,7 @@ class Pill(QWidget):
             (self.ai_panel if which == "notes" else self.notes_panel).hide()
         panel = self.notes_panel if which == "notes" else self.ai_panel
         panel.setVisible(on)
+        self._fit_window()
         if on and which == "notes":
             self._render_notes(self._state())
         if on and which == "ai":
@@ -242,6 +261,23 @@ class Pill(QWidget):
             self._render_chat()
             self.ask.setFocus()
             self.activateWindow()
+
+    def _fit_window(self):
+        """Compact: the window hugs its content. With the AI panel open the user sizes it: it keeps the size last dragged to."""
+        if self.ai_panel.isVisible():
+            size = self._ai_size.expandedTo(self.AI_MIN)      # read first: raising the minimum below resizes the window at once
+            self._outer.setSizeConstraint(QLayout.SizeConstraint.SetDefaultConstraint)
+            self.setMinimumSize(self.AI_MIN)
+            self.setMaximumSize(WINDOW_MAX, WINDOW_MAX)
+            self.resize(size)
+        else:
+            self.setMinimumSize(0, 0)
+            self._outer.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
+
+    def resizeEvent(self, e):
+        if self.ai_panel.isVisible():
+            self._ai_size = e.size()
+        super().resizeEvent(e)
 
     def _render_notes(self, st):
         if st["sessionId"] is None:
@@ -290,9 +326,38 @@ class Pill(QWidget):
         if self._job is not None:   # the question being answered right now is not in the history yet
             blocks.append(f"<p style='margin:5px 0'><b style='color:#B7A8FF'>You</b><br>{_esc(self._pending_q)}</p>")
             blocks.append(f"<p style='margin:5px 0'><b style='color:#3DD68C'>AI</b><br>{_esc(self._streaming) or '…'}</p>")
-        self.ai_view.setHtml("".join(blocks) or "<i style='color:#B4BBD0'>Ask something, or turn on Listen and press “What was asked?”.</i>")
+        self.ai_view.setStyleSheet(f"font-size: {self._prefs()['fontSize']}px;")
+        self.ai_view.setHtml("".join(blocks) or "<i style='color:#B4BBD0'>Ask something, or turn on Listen: questions on the call are answered automatically.</i>")
         sb = self.ai_view.verticalScrollBar()
         sb.setValue(sb.maximum())
+
+    def _prefs(self) -> dict:
+        try:
+            return self._call("ai.answerPrefs.get")
+        except RuntimeError:
+            return {"auto": True, "speed": "instant", "length": "brief", "fontSize": 16}
+
+    def _set_prefs(self, **patch):
+        if "fontSize" in patch:
+            patch["fontSize"] = min(max(patch["fontSize"], FONT_MIN), FONT_MAX)
+        try:
+            self._call("ai.answerPrefs.set", prefs=patch)
+        except RuntimeError as e:
+            self.ai_info.setText(str(e))
+        self._render_chat()
+
+    def _follow_backend_answer(self):
+        """An answer NOVA started by itself (a question heard on the call): show the question and follow the answer."""
+        if self._job is not None:
+            return
+        try:
+            current = self._call("ai.current")
+        except RuntimeError:
+            return
+        if current:
+            self._job, self._streaming, self._pending_q = current["jobId"], "", current["question"]
+            self._job_timer.start()
+            self._render_chat()
 
     def _ask(self, text: str, transcript: bool = False):
         text = text.strip()

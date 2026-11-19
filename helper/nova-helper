@@ -5,6 +5,7 @@ Safety rules: no shell, absolute binaries and a clean environment, no user-suppl
 commands (arguments are only action names), symlinks are never followed, personal files are never
 touched, and only root-owned fixed locations are cleaned. Install root-owned (see install.sh).
 Usage: nova-helper scan | nova-helper clean [--dry-run] [--deep] ACTION...
+("scan" is read-only: sizes of what can be cleaned plus a health report of the drives.)
 """
 import fcntl
 import json
@@ -23,7 +24,10 @@ SNAP_CACHE, SNAP_DIR = "/var/lib/snapd/cache", "/var/lib/snapd/snaps"
 OLD_LOG = re.compile(r".*(\.gz|\.[0-9]|\.old)$")
 DOCKERS = ("/usr/bin/docker", "/snap/bin/docker", "/usr/local/bin/docker")
 LOCK = "/run/nova-helper.lock"
-ACTIONS = ("apt_cache", "apt_autoremove", "journal", "crash_logs", "snap", "docker_build", "docker_images")
+ZYPP_CACHE = "/var/cache/zypp"
+ACTIONS = ("apt_cache", "apt_autoremove", "zypper_cache", "zypper_kernels", "snapper", "journal", "crash_logs", "snap",
+           "docker_build", "docker_images")
+MAX_SMART_DEVICES = 4   # SMART health is read for at most this many drives
 SNAP_NAME, SNAP_REV = re.compile(r"^[a-z0-9][a-z0-9-]*$"), re.compile(r"^x?[0-9]+$")
 
 
@@ -110,6 +114,49 @@ def disabled_snaps():
     return res
 
 
+def parse_btrfs_usage(text) -> dict:
+    """{size, used, free, unallocated} in bytes from `btrfs filesystem usage -b` (the overall lines, not the Data/Metadata ones)."""
+    wanted = {"Device size": "size", "Used": "used", "Free (estimated)": "free", "Device unallocated": "unallocated"}
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"^\s+(Device size|Used|Free \(estimated\)|Device unallocated):\s+(\d+)", line)
+        if m and wanted[m.group(1)] not in out:
+            out[wanted[m.group(1)]] = int(m.group(2))
+    return out if len(out) == 4 else {}
+
+
+def count_device_errors(text) -> int:
+    """How many Btrfs error counters (`btrfs device stats`) are not zero."""
+    return sum(1 for line in text.splitlines() if line.strip() and line.split()[-1].isdigit() and int(line.split()[-1]) > 0)
+
+
+def scrub_summary(text) -> str:
+    """One line from `btrfs scrub status`: when the last scrub ran and how it ended ('' when never run)."""
+    fields = {k.strip(): v.strip() for k, _, v in (ln.partition(":") for ln in text.splitlines()) if v}
+    if "Scrub started" not in fields:
+        return ""
+    return f"{fields.get('Status', 'unknown')}, started {fields['Scrub started']}"
+
+
+def health():
+    """Read-only checks: Btrfs allocation, error counters and last scrub of /, and SMART status of the drives."""
+    out = {"btrfs": {}, "deviceErrors": None, "scrub": "", "smart": []}
+    btrfs = find_bin("/usr/sbin/btrfs", "/usr/bin/btrfs", "/sbin/btrfs")
+    if btrfs and run([btrfs, "filesystem", "show", "/"], 30)[0] == 0:
+        out["btrfs"] = parse_btrfs_usage(run([btrfs, "filesystem", "usage", "-b", "/"], 60)[1])
+        out["deviceErrors"] = count_device_errors(run([btrfs, "device", "stats", "/"], 30)[1])
+        out["scrub"] = scrub_summary(run([btrfs, "scrub", "status", "/"], 30)[1])
+    smartctl = find_bin("/usr/sbin/smartctl", "/usr/bin/smartctl")
+    if smartctl:
+        scan_out = run([smartctl, "--scan"], 30)[1]
+        for line in scan_out.splitlines()[:MAX_SMART_DEVICES]:
+            dev = line.split()[0] if line.split() else ""
+            if re.fullmatch(r"/dev/[a-z0-9]+", dev):
+                _, report, _ = run([smartctl, "-H", dev], 60)
+                out["smart"].append({"device": dev, "passed": bool(re.search(r"result: PASSED|SMART Health Status: OK", report))})
+    return out
+
+
 def free_bytes():
     st = os.statvfs("/")
     return st.f_bavail * st.f_frsize
@@ -135,6 +182,41 @@ def a_apt_autoremove(dry, deep):
     rc, out, err = run(cmd)
     n = sum(1 for line in out.splitlines() if line.startswith(("Remv ", "Removing ")))
     return ("ok", f"{n} unused packages {'would be ' if dry else ''}removed") if rc == 0 else ("failed", err.strip()[-200:])
+
+
+def a_zypper_cache(dry, deep):
+    size = dir_size(ZYPP_CACHE)
+    if not dry:
+        zypper = find_bin("/usr/bin/zypper")
+        if not zypper or run([zypper, "--non-interactive", "clean", "--all"])[0] != 0:
+            return "failed", "zypper clean failed"
+    return "ok", f"zypper download cache ({size} bytes)"
+
+
+def a_zypper_kernels(dry, deep):
+    zypper = find_bin("/usr/bin/zypper")
+    if not zypper:
+        return "skipped", "zypper not found"
+    rc, _, err = run([zypper, "--non-interactive", "purge-kernels", *(["--dry-run"] if dry else [])])
+    return ("ok", f"old kernels {'would be ' if dry else ''}removed (the running and newest are kept)") if rc == 0 else ("failed", err.strip()[-200:])
+
+
+def snapshot_count(snapper):
+    rc, out, _ = run([snapper, "-c", "root", "list"], 60)
+    return max(len(out.splitlines()) - 3, 0) if rc == 0 else None   # minus the table header, its rule and the "current" row 0
+
+
+def a_snapper(dry, deep):
+    snapper = find_bin("/usr/bin/snapper")
+    count = snapshot_count(snapper) if snapper else None
+    if count is None:
+        return "skipped", "snapper has no configuration for /"
+    if dry:
+        return "ok", f"snapshot retention would be applied to {count} snapshots"
+    for algorithm in ("number", "empty-pre-post", "timeline"):   # only the first is required; the others may legitimately be unconfigured
+        if run([snapper, "-c", "root", "cleanup", algorithm], 600)[0] != 0 and algorithm == "number":
+            return "failed", "snapper cleanup failed"
+    return "ok", "snapshot retention applied (your configured limits; recent rollback points stay)"
 
 
 def a_journal(dry, deep):
@@ -184,13 +266,14 @@ def _docker(args):
     return action
 
 
-HANDLERS = {"apt_cache": a_apt_cache, "apt_autoremove": a_apt_autoremove, "journal": a_journal,
+HANDLERS = {"apt_cache": a_apt_cache, "apt_autoremove": a_apt_autoremove, "zypper_cache": a_zypper_cache,
+            "zypper_kernels": a_zypper_kernels, "snapper": a_snapper, "journal": a_journal,
             "crash_logs": a_crash_logs, "snap": a_snap,
             "docker_build": _docker(["builder", "prune", "-af"]), "docker_images": _docker(["image", "prune", "-f"])}
 
 
 def scan():
-    sizes = {"apt_cache": dir_size(APT_ARCHIVES),
+    sizes = {"apt_cache": dir_size(APT_ARCHIVES), "zypper_cache": dir_size(ZYPP_CACHE),
              "crash_logs": sum(dir_size(d) for d in CRASH_DIRS) + sum(dir_size(p) for p in old_logs()),
              "snap": dir_size(SNAP_CACHE) + sum(dir_size(f"{SNAP_DIR}/{n}_{r}.snap") for n, r in disabled_snaps())}
     jc = find_bin("/usr/bin/journalctl")
@@ -207,7 +290,16 @@ def scan():
     auto = []
     if apt:
         auto = [ln.split()[1] for ln in run([apt, "-s", "autoremove", "--purge"], 60)[1].splitlines() if ln.startswith("Remv ")]
-    emit(event="scan", sizes=sizes, autoremove=auto[:50], free=free_bytes())
+    notes = {}
+    snapper = find_bin("/usr/bin/snapper")
+    if snapper and (count := snapshot_count(snapper)) is not None:
+        notes["snapper"] = f"{count} snapshots now"
+    rpm = find_bin("/usr/bin/rpm")
+    if rpm:
+        kernels = [ln for ln in run([rpm, "-q", "kernel-default"], 30)[1].splitlines() if ln.startswith("kernel-default")]
+        if kernels:
+            notes["zypper_kernels"] = f"{len(kernels)} installed"
+    emit(event="scan", sizes=sizes, notes=notes, autoremove=auto[:50], free=free_bytes(), health=health())
 
 
 def clean(actions, dry, deep):

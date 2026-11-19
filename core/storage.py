@@ -9,12 +9,39 @@ from pathlib import Path
 
 WARN, HIGH, CRITICAL = 70, 80, 90
 TMP_AGE_S = 7 * 86400
+REAL_FILESYSTEMS = {"ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "jfs", "zfs", "vfat", "exfat", "ntfs", "ntfs3", "fuseblk"}
 USER_ACTIONS = {
     "trash": ("Trash (all drives)", "Empties your trash folders. Trash is real disk space."),
-    "user_cache": ("User cache (~/.cache, npm)", "Apps rebuild this automatically; the next launch may be slower."),
+    "user_cache": ("User cache (~/.cache)", "Apps rebuild this automatically; the next launch may be slower."),
+    "dev_cache": ("Developer caches (npm, pnpm)", "Downloaded packages; fetched again on the next install."),
     "tmp_old": ("Old temp files", "Your files in /tmp older than 7 days."),
     "flatpak": ("Unused Flatpak runtimes", "Flatpak runtimes nothing uses any more."),
 }
+
+
+def _is_real_dir(path: Path) -> bool:
+    """A plain folder (not a symlink) that we are allowed to look at; anything unreadable (e.g. root-owned) counts as absent."""
+    try:
+        return path.is_dir() and not path.is_symlink()
+    except OSError:
+        return False
+
+
+def mounted_drives(mounts_file="/proc/mounts") -> list:
+    """Mount points of the real drives, one per filesystem (Btrfs subvolumes such as / and /home share one pool), "/" first."""
+    chosen = {}
+    try:
+        lines = Path(mounts_file).read_text().splitlines()
+    except OSError:
+        return ["/"]
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3 or not parts[0].startswith("/dev/") or parts[2] not in REAL_FILESYSTEMS:
+            continue
+        mount = parts[1].replace("\\040", " ")
+        if parts[0] not in chosen or len(mount) < len(chosen[parts[0]]):
+            chosen[parts[0]] = mount
+    return sorted(set(chosen.values()), key=lambda m: (m != "/", m))
 
 
 def human(n: float) -> str:
@@ -69,28 +96,27 @@ def purge_children(path, dry=False, keep=()) -> int:
     return freed
 
 
-def status(root="/", extra=("/mnt/Storage",)) -> dict:
+def status(mounts=None) -> dict:
     def entry(mp):
         u = shutil.disk_usage(mp)
         pct = round(u.used / u.total * 100)
         level = "critical" if pct >= CRITICAL else "high" if pct >= HIGH else "warn" if pct >= WARN else "ok"
         return {"mount": mp, "total": u.total, "used": u.used, "free": u.free, "percent": pct, "level": level}
-    drives = [entry(root)] + [entry(m) for m in extra if os.path.ismount(m)]
-    return {"drives": drives}
+    return {"drives": [entry(m) for m in (mounts if mounts is not None else mounted_drives())]}
 
 
 class UserCleaner:
-    def __init__(self, home=None, uid=None, tmp="/tmp", mounts=("/mnt/Storage",), run=subprocess.run,
-                 now=time.time):
+    def __init__(self, home=None, uid=None, tmp="/tmp", mounts=None, run=subprocess.run, now=time.time):
+        """`mounts`: drives whose trash is emptied too; None means every real drive that is mounted right now."""
         self.home, self.uid, self.tmp = Path(home or Path.home()), uid if uid is not None else os.getuid(), tmp
         self.mounts, self._run, self._now = mounts, run, now
 
     def trash_dirs(self) -> list:
         dirs = [self.home / ".local/share/Trash"]
-        for m in self.mounts:
-            if os.path.ismount(m):
+        for m in (self.mounts if self.mounts is not None else mounted_drives()):
+            if m != "/":
                 dirs += [Path(m) / f".Trash-{self.uid}", Path(m) / ".Trash" / str(self.uid)]
-        return [d for d in dirs if d.is_dir() and not d.is_symlink()]
+        return [d for d in dirs if _is_real_dir(d)]
 
     def _old_tmp(self) -> list:
         out, cutoff = [], self._now() - TMP_AGE_S
@@ -106,9 +132,12 @@ class UserCleaner:
             pass
         return out
 
+    def dev_cache_dirs(self) -> list:
+        return [self.home / ".npm" / "_cacache", self.home / ".local/share/pnpm/store"]
+
     def sizes(self) -> dict:
-        cache = size_of(self.home / ".cache") + size_of(self.home / ".npm" / "_cacache")
-        return {"trash": sum(size_of(d) for d in self.trash_dirs()), "user_cache": cache,
+        return {"trash": sum(size_of(d) for d in self.trash_dirs()), "user_cache": size_of(self.home / ".cache"),
+                "dev_cache": sum(size_of(d) for d in self.dev_cache_dirs()),
                 "tmp_old": sum(s for _, s in self._old_tmp()),
                 "flatpak": None if not shutil.which("flatpak") else 0}
 
@@ -124,8 +153,10 @@ class UserCleaner:
             return {"status": "ok", "freed": freed, "message": "Trash emptied" if not dry else "Trash would be emptied"}
         if action == "user_cache":
             freed = purge_children(str(self.home / ".cache"), dry, keep=("nova",))
-            freed += purge_children(str(self.home / ".npm" / "_cacache"), dry)
             return {"status": "ok", "freed": freed, "message": "Caches cleared" if not dry else "Caches would be cleared"}
+        if action == "dev_cache":
+            freed = sum(purge_children(str(d), dry) for d in self.dev_cache_dirs())
+            return {"status": "ok", "freed": freed, "message": "Developer caches cleared" if not dry else "Developer caches would be cleared"}
         if action == "tmp_old":
             freed = 0
             for path, size in self._old_tmp():
@@ -145,22 +176,3 @@ class UserCleaner:
             return {"status": "ok" if r.returncode == 0 else "failed", "freed": 0,
                     "message": "Unused runtimes removed" if r.returncode == 0 else "flatpak failed"}
         raise ValueError(f"Unknown action {action}")
-
-
-def largest_files(home=None, limit=40, budget_s=20.0, now=time.monotonic) -> list:
-    """Biggest regular files under home (stops after budget_s and returns what it found)."""
-    root, found, start = str(home or Path.home()), [], now()
-    for d, dirs, files in os.walk(root, followlinks=False):
-        if now() - start > budget_s:
-            break
-        dirs[:] = [x for x in dirs if not os.path.islink(os.path.join(d, x))]
-        for f in files:
-            p = os.path.join(d, f)
-            try:
-                st = os.lstat(p)
-            except OSError:
-                continue
-            if os.path.isfile(p) and not os.path.islink(p):
-                found.append((st.st_size, p))
-    found.sort(reverse=True)
-    return [{"size": s, "path": p} for s, p in found[:limit]]

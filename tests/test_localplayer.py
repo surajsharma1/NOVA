@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from core.localplayer import PlayQueue, valid_command
+from core.localplayer import PlayQueue, output_to_switch_to, valid_command
 
 
 def q(n=5, **kw):
@@ -89,8 +89,18 @@ def test_empty_queue_is_safe():
     assert pq.start() is None and pq.next() is None and pq.previous() is None and not pq.jump("x")
 
 
-@pytest.mark.parametrize("name,val,ok", [("Play", "abc", True), ("Play", "", False), ("Play", 5, False), ("Volume", 0.5, True), ("Volume", True, False),
+@pytest.mark.parametrize("name,val,ok", [("Play", "abc", True), ("Play", None, True), ("Play", "", False), ("Play", 5, False), ("Volume", 0.5, True), ("Volume", True, False),
                                          ("Volume", float("nan"), False), ("SetPosition", -1, False), ("SetPosition", 3, True), ("Shuffle", 1, False),
                                          ("Shuffle", True, True), ("Loop", "Track", True), ("Loop", "Evil", False), ("Rm", None, False), ("Next", None, True)])
 def test_commands_are_validated(name, val, ok):
     assert valid_command(name, val) is ok
+
+
+@pytest.mark.parametrize("default,current,expected", [
+    (b"bt-headset", b"speakers", b"bt-headset"),   # headset connected: follow it
+    (b"speakers", b"bt-headset", b"speakers"),     # headset gone: back to speakers
+    (b"speakers", b"speakers", None),              # nothing changed
+    (b"", b"speakers", None),                      # no output device at all
+])
+def test_player_follows_the_system_default_output(default, current, expected):
+    assert output_to_switch_to(default, current) == expected

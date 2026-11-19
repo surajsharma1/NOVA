@@ -244,13 +244,26 @@ def test_settings_stealth_toggle_calls_kwin_stealth():
     calls = []
 
     class FakeStealth:
-        def enable(self): calls.append("on")
-        def disable(self): calls.append("off")
-    api = build_dispatcher(Database(":memory:"), stealth=FakeStealth(), secrets=Secrets())
+        ok = True
+        def _result(self): return {"ok": self.ok, "message": "KWin said no"}
+        def enable(self): calls.append("on"); return self._result()
+        def disable(self): calls.append("off"); return self._result()
+    fake = FakeStealth()
+    api = build_dispatcher(Database(":memory:"), stealth=fake, secrets=Secrets())
     assert api.call("settings.getAll", {})["data"]["stealth"] is True            # on by default
     assert api.call("settings.set", {"key": "stealth", "value": False})["data"]["stealth"] is False
     assert api.call("settings.set", {"key": "stealth", "value": True})["data"]["stealth"] is True
     assert calls == ["off", "on"] and api.call("settings.set", {"key": "stealth", "value": "x"})["ok"] is False
+
+
+def test_settings_stealth_failure_is_reported_and_not_saved():
+    class Failing:
+        def enable(self): return {"ok": False, "message": "KWin said no"}
+        disable = enable
+    api = build_dispatcher(Database(":memory:"), stealth=Failing(), secrets=Secrets())
+    r = api.call("settings.set", {"key": "stealth", "value": False})
+    assert not r["ok"] and "KWin said no" in r["error"]
+    assert api.call("settings.getAll", {})["data"]["stealth"] is True            # unchanged
 
 
 # ---- transcription
@@ -572,3 +585,19 @@ def test_listen_starts_one_listener_per_playing_output_and_reports_levels():
     st = svc.state()
     assert set(st["listening"]) == {"system", "system2"} and st["heardAgo"] is None and st["level"] == 0
     svc.stop()
+
+
+def test_current_reports_the_running_answer_and_the_style_reaches_the_prompt():
+    gate, seen = threading.Event(), {}
+
+    def stream(base, key, model, messages, **k):
+        seen["system"] = messages[0]["content"]
+        gate.wait(3)
+        yield "ok"
+    svc = make_service(stream, style_fn=lambda: "detailed")
+    assert svc.current() is None
+    jid = svc.send("How big was the team?")
+    assert svc.current() == {"jobId": jid, "question": "How big was the team?"}
+    gate.set()
+    finish(svc, jid)
+    assert svc.current() is None and "'What it means: '" in seen["system"]

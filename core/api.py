@@ -16,12 +16,13 @@ from core.meeting_output import MeetingOutput
 from core.secrets import SecretStore
 from core.music import MusicClient, installed_players, SpectrumService, art_data_url, track_art, validate_prefs, DEFAULT_PREFS
 from core.recording import discover_audio as _discover
-from core.storage import UserCleaner, largest_files, status as disk_status
+from core.storage import UserCleaner, status as disk_status
+from core.storage_files import FileAccess
 from core.storage_jobs import HelperClient, StorageService, catalog
 from core import deps as depmod
 from core.vaults import VaultRegistry
 from core.meeting import MeetingService
-from core.recording import NullRecorder, RecordingStore, discover_audio, recordings_dir
+from core.recording import NullRecorder, RecordingStore, discover_audio, recordings_dir, set_recordings_dir
 from core.system import open_path
 from core.notes import NoteStore
 from core.projects import Launcher, ProjectStore
@@ -31,6 +32,7 @@ from core.fs_browse import FolderBrowser
 from core.db import default_path
 from core.library import MusicLibrary
 from core.localplayer import valid_command
+from core.bluetooth import Bluetooth
 from core.notes_style import NotesStyle
 from core.settings import Settings
 from core.system import safe_argv
@@ -48,7 +50,8 @@ API_VERSION = 15   # bump together with web/lib/version.ts whenever the UI<->eng
 
 def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=None, meeting=None,
                      vaults=None, music=None, spectrum=None, storage=None, secrets=None, stealth=None,
-                     ai_deps=None, docker=None, restart=None, authenticate=None, library=None, local_player=None) -> Dispatcher:
+                     ai_deps=None, docker=None, restart=None, authenticate=None, library=None, local_player=None,
+                     bluetooth=None, files=None) -> Dispatcher:
     d = Dispatcher()
     notes, settings = NoteStore(db), Settings(db)
     profile = Profile(settings, authenticate) if authenticate else Profile(settings)
@@ -66,8 +69,10 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
     vaults = vaults or VaultRegistry(settings, which=deps.which, data_dir=default_path().parent)
     d.vaults = vaults
     music = music or MusicClient()
+    bluetooth = bluetooth or Bluetooth()
     spectrum = spectrum or SpectrumService(lambda: _discover()["monitor"])
     storage = storage or StorageService(UserCleaner(), HelperClient())
+    files = files or FileAccess()
     stealth = stealth or Stealth()
     docker = docker or DockerCtl(settings=settings, find=lambda: deps.find("docker"))
     secrets = secrets or SecretStore()
@@ -89,11 +94,21 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
     reg("auth.unlock", lambda p: profile.unlock(p.get("password")))
     reg("auth.lock", lambda p: profile.lock())
 
+    def apply_recordings_dir() -> None:
+        """Use the saved folder; a folder that has gone missing or unwritable falls back to the default instead of failing."""
+        try:
+            set_recordings_dir(settings.get("recordings_dir"))
+        except ValueError:
+            set_recordings_dir(None)
+
+    apply_recordings_dir()
+
     def settings_all(p):
         s = settings.all()
         return {"editor_cmd": s["editor_cmd"], "terminal_cmd": s["terminal_cmd"],
                 "start_in_tray": autostart.is_enabled(), "launcher": launcher_path,
-                "stealth": settings.get("stealth") != "0"}
+                "stealth": settings.get("stealth") != "0",
+                "recordings_dir": str(recordings_dir()), "recordings_dir_custom": bool(settings.get("recordings_dir"))}
 
     def settings_set(p):
         key = _str(p, "key")
@@ -101,8 +116,14 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
             autostart.set_enabled(_bool(p, "value"), launcher_path)
         elif key == "stealth":
             on = _bool(p, "value")
+            result = stealth.enable() if on else stealth.disable()
+            if not result["ok"]:
+                raise ApiError(result["message"])
             settings.set("stealth", "1" if on else "0")
-            stealth.enable() if on else stealth.disable()
+        elif key == "recordings_dir":
+            value = _str(p, "value").strip()
+            set_recordings_dir(value)          # raises with a plain-language reason when the folder can't be used
+            settings.set("recordings_dir", value)
         elif key in ("editor_cmd", "terminal_cmd"):
             v = _str(p, "value").strip()
             if len(v) > 200:
@@ -281,11 +302,13 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
         stem = meeting.session(sid)["fileStem"] if sid is not None else ""   # pairs the video with the meeting's .md
         return recorder.start({"mode": _str(p, "mode", "screen"), "audio": _str(p, "audio", "none"),
                                "title": _str(p, "title", "Recording"), "window": _str(p, "window", ""),
-                               "sessionId": sid, "stem": stem})
+                               "sessionId": sid, "stem": stem, "remember": bool(p.get("remember", False))})
 
     reg("recording.devices", lambda p: discover_audio())
     reg("recording.start", start_recording)
     reg("recording.stop", lambda p: recorder.stop())
+    reg("recording.screenMemory", lambda p: {"remembered": recorder.remembered()})
+    reg("recording.forgetScreen", lambda p: recorder.forget_screen())
     reg("recording.state", lambda p: recorder.state())
     reg("recording.list", lambda p: recordings.list(_int(p, "sessionId") if p.get("sessionId") is not None else None))
     reg("recording.open", lambda p: open_path(rec_path(p)))
@@ -299,7 +322,7 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
 
     reg("export.meeting", export_meeting)
     reg("export.notes", lambda p: {"path": export.export_notes(notes.list())})
-    reg("export.openFolder", lambda p: open_path(str(recordings_dir())))   # ~/Videos/Meeting
+    reg("export.openFolder", lambda p: open_path(str(recordings_dir())))   # the folder chosen in Settings
 
     # ---- music (any MPRIS player)
     art_cache = {}
@@ -370,6 +393,8 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
     reg("music.library.art", library_art)
     reg("music.local.state", lambda p: local_player.state() if local_player else {"online": False})
     reg("music.local.command", local_command)
+    reg("bluetooth.status", lambda p: bluetooth.status())
+    reg("bluetooth.setProxy", lambda p: bluetooth.set_proxy(_bool(p, "value")))
     reg("music.installed", lambda p: [{"id": a["id"], "name": a["name"]} for a in installed_players()])
     reg("music.spectrum", lambda p: spectrum.poll())
     reg("music.prefs.get", prefs_get)
@@ -417,10 +442,19 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
                               _int(p, "since") if "since" in p else 0)
 
     def open_containing(p):
-        path = os.path.realpath(_str(p, "path"))
-        if not path.startswith(os.path.realpath(os.path.expanduser("~")) + os.sep) or not os.path.exists(path):
+        target = files.resolve(_str(p, "path"))
+        if not os.path.lexists(target):
             raise ApiError("Path not available")
-        open_path(os.path.dirname(path))
+        open_path(str(target.parent))
+
+    def storage_largest(p):
+        return files.largest(p.get("path") or None, _int(p, "minMb") if "minMb" in p else 100, _int(p, "limit") if "limit" in p else 40)
+
+    def storage_delete(p):
+        paths = p.get("paths")
+        if not isinstance(paths, list):
+            raise ApiError("'paths' must be a list")
+        return files.delete(paths, _str(p, "mode"))
 
     reg("storage.catalog", lambda p: catalog())
     reg("storage.disks", lambda p: disk_status())
@@ -428,7 +462,10 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
     reg("storage.start", storage_start)
     reg("storage.job", storage_job)
     reg("storage.stop", lambda p: storage.stop(_int(p, "jobId")))
-    reg("storage.largest", lambda p: largest_files())
+    reg("storage.roots", lambda p: files.roots())
+    reg("storage.browse", lambda p: files.browse(p.get("path") or None))
+    reg("storage.largest", storage_largest)
+    reg("storage.delete", storage_delete)
     reg("storage.openFolder", open_containing)
 
     # ---- AI assistant, dictation, live transcription

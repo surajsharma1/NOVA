@@ -14,7 +14,7 @@ import { useNotify, useToast } from "@/lib/toast";
 import type { MeetingNote, MeetingSession, MeetingState, Recording, StopResult } from "@/lib/types";
 
 const IDLE: MeetingState = { state: "idle", sessionId: null, title: "", elapsed: 0 };
-type Tab = "notes" | "prep" | "assistant";
+type Tab = "notes" | "prep";
 
 function NoteList({ notes }: { notes: MeetingNote[] }) {
   return (
@@ -127,7 +127,8 @@ export default function MeetingPage() {
         </section>
       )}
 
-      <section className="glass max-w-3xl rounded-card p-6">
+      <div className={st.state === "idle" ? "" : "grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]"}>
+      <section className={`glass rounded-card p-6 ${st.state === "idle" ? "max-w-3xl" : ""}`}>
         {st.state === "idle" ? <MeetingSetup onStart={start} busy={starting} /> : (
           <>
             <div className="flex items-center gap-3">
@@ -144,7 +145,7 @@ export default function MeetingPage() {
             <div className="mt-4"><RecordingBar sessionId={st.sessionId!} title={st.title} /></div>
 
             <div className="mt-5 flex gap-1.5">
-              {(["notes", "prep", "assistant"] as Tab[]).map((t) => (
+              {(["notes", "prep"] as Tab[]).map((t) => (
                 <button key={t} onClick={() => setTab(t)} className={`cursor-pointer rounded-btn border px-4 py-1.5 capitalize transition-colors duration-150 ${tab === t ? "border-accent bg-accent/20" : "border-line hover:bg-raised"}`}>
                   {t === "prep" ? "Prep & notes at hand" : t}</button>
               ))}
@@ -161,12 +162,15 @@ export default function MeetingPage() {
                 </>
               )}
               {tab === "prep" && <PrepPanel sessionId={st.sessionId!} />}
-              {tab === "assistant" && <Assistant compact />}
             </div>
             <p className="mt-4 text-[11px] text-muted/70">The floating pill stays on top for quick notes. NOVA’s windows are hidden from screen sharing and recordings (Settings).</p>
           </>
         )}
       </section>
+      {st.state !== "idle" && (   // the answers stay in view next to the timer; drag the bottom-right corner to make this any height
+        <section aria-label="Answers" className="glass h-[72vh] min-h-[360px] resize-y overflow-auto rounded-card p-4"><Assistant /></section>
+      )}
+      </div>
 
       <h2 className="mb-3 mt-8 text-[18px] font-semibold">Past sessions</h2>
       <div className="grid max-w-3xl gap-2">
@@ -201,7 +205,7 @@ export default function MeetingPage() {
           </div>
         ))}
       </div>
-      <Confirm open={!!del} title="Delete this meeting?" message="The saved session is removed from NOVA. The note in Notes and the files in ~/Videos/Meeting stay."
+      <Confirm open={!!del} title="Delete this meeting?" message="The saved session is removed from NOVA. The note in Notes and the files in your recordings folder stay."
         onConfirm={remove} onCancel={() => setDel(null)} />
     </Page>
   );

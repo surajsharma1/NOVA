@@ -16,11 +16,70 @@ class RecordingError(ValueError):
     """Message is safe to show to the user."""
 
 
+DEFAULT_RECORDINGS = Path.home() / "Videos" / "Meeting"
+_chosen_dir: Path | None = None      # the folder picked in Settings; None = the default
+
+
+def default_recordings_dir() -> Path:
+    return Path(os.environ.get("NOVA_MEETINGS_DIR") or DEFAULT_RECORDINGS)
+
+
+def set_recordings_dir(path) -> Path | None:
+    """Choose where recordings and meeting notes are saved (None or "" = back to the default). The folder is created if it is
+    missing and must be writable; raises RecordingError (safe to show) otherwise."""
+    global _chosen_dir
+    if not path:
+        _chosen_dir = None
+        return None
+    if not isinstance(path, str) or "\0" in path:
+        raise RecordingError("That folder isn't valid")
+    folder = Path(os.path.expanduser(path))
+    if not folder.is_absolute():
+        raise RecordingError("Choose a full folder path, for example /home/you/Videos")
+    try:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as e:
+        raise RecordingError(f"Can't use that folder: {e.strerror or e}")
+    if not os.access(folder, os.W_OK | os.X_OK):
+        raise RecordingError("NOVA can't write to that folder")
+    _chosen_dir = folder
+    return folder
+
+
 def recordings_dir() -> Path:
-    """~/Videos/Meeting: recordings and meeting notes land here automatically."""
-    d = Path(os.environ.get("NOVA_MEETINGS_DIR") or Path.home() / "Videos" / "Meeting")
+    """Where recordings and meeting notes land automatically: the folder chosen in Settings, else ~/Videos/Meeting."""
+    d = _chosen_dir or default_recordings_dir()
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
     return d
+
+
+SCREEN_TOKEN = re.compile(r"[A-Za-z0-9_.\-]{1,200}")
+
+
+class ScreenMemory:
+    """The screen you picked, remembered as the desktop's restore token so the next recording needs no picker. The token
+    only works for NOVA's own session with the desktop's screen-sharing service and is kept private to you."""
+
+    def __init__(self, path):
+        self._path = Path(path)
+
+    def get(self) -> str:
+        try:
+            token = self._path.read_text().strip()
+        except OSError:
+            return ""
+        return token if SCREEN_TOKEN.fullmatch(token) else ""
+
+    def set(self, token) -> None:
+        if isinstance(token, str) and SCREEN_TOKEN.fullmatch(token):
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            os.fchmod(fd, 0o600)                 # private even when the file already existed with looser permissions
+            with os.fdopen(fd, "w") as f:
+                f.write(token)
+
+    def clear(self) -> None:
+        self._path.unlink(missing_ok=True)
 
 
 def slug(title: str) -> str:
@@ -195,6 +254,12 @@ class NullRecorder:
 
     def start(self, opts: dict) -> dict:
         raise RecordingError("Screen recording is not available in this environment")
+
+    def remembered(self) -> bool:
+        return False
+
+    def forget_screen(self) -> None:
+        pass
 
     def stop(self) -> None:
         pass

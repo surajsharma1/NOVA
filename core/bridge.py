@@ -9,9 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import QObject, Signal, Slot
 
 from core.ai import AiError
+from core.bluetooth import BluetoothError
 from core.docker_ctl import DockerError
 from core.meeting import MeetingError
 from core.music import MusicError
+from core.storage_files import FileAccessError
 from core.storage_jobs import StorageError
 from core.deps import DepsError
 from core.vault import VaultError
@@ -49,7 +51,7 @@ def _bool(p: dict, key: str) -> bool:
 
 
 class Dispatcher:
-    FRIENDLY = (ApiError, CommandError, WorkflowError, MeetingError, RecordingError, MusicError, StorageError, VaultError, DepsError, AiError, DockerError)
+    FRIENDLY = (ApiError, CommandError, WorkflowError, MeetingError, RecordingError, MusicError, StorageError, FileAccessError, BluetoothError, VaultError, DepsError, AiError, DockerError)
 
     def __init__(self):
         self._handlers = {}

@@ -10,6 +10,9 @@ import type { AppSettings } from "@/lib/types";
 import { MissingTool } from "@/components/MissingTool";
 import { VaultSettings } from "@/components/VaultSettings";
 import { MusicFolders } from "@/components/music/MusicFolders";
+import { BluetoothControl } from "@/components/music/BluetoothControl";
+import { AnswerSettings } from "@/components/AnswerSettings";
+import { RecordingsFolder } from "@/components/RecordingsFolder";
 
 export default function SettingsPage() {
   const toast = useToast(), notify = useNotify();
@@ -62,15 +65,18 @@ export default function SettingsPage() {
           </label>
           <p className="mt-2 text-[12px] text-muted">KDE only. Marks NOVA’s windows “excluded from capture” and keeps the floating pill on top. Works for portal-based sharing (browsers, Zoom, Teams, OBS). If it ever fails, right-click a window’s title bar → More Actions → Exclude from Capture.</p>
         </section>
+        <AnswerSettings />
+        <RecordingsFolder settings={s} onChange={setS} />
         <VaultSettings />
         <MusicFolders />
+        <BluetoothControl />
 
         <section className="glass grid gap-4 rounded-card p-5 lg:col-span-2">
           <h2 className="text-[16px] font-semibold">Required programs</h2>
           <p className="text-[12px] text-muted">NOVA uses these programs on your computer. If one is missing, install it here or point NOVA to where it lives.</p>
           <div className="grid gap-4 lg:grid-cols-2">
-            {["docker", "cryfs", "ffmpeg", "pactl", "xdg-open"].map((d) => (
-              <div key={d} className="rounded-xl border border-white/10 p-3"><h3 className="text-[14px] font-medium">{d}</h3><MissingTool id={d} compact /></div>
+            {["docker", "cryfs", "ffmpeg", "pactl", "xdg-open", "screen-capture"].map((d) => (
+              <div key={d} className="rounded-xl border border-white/10 p-3"><h3 className="text-[14px] font-medium">{d.replace("-", " ")}</h3><MissingTool id={d} compact /></div>
             ))}
           </div>
         </section>

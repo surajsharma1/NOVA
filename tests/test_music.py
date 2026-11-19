@@ -297,6 +297,11 @@ def test_novas_own_web_view_is_never_chosen_as_the_player():
     assert c.player() == "org.mpris.MediaPlayer2.vlc"
 
 
+def test_novas_own_player_service_is_not_listed_as_an_external_player():
+    out = "org.mpris.MediaPlayer2.nova 1 nova\norg.mpris.MediaPlayer2.vlc 2 v\n"
+    assert MusicClient(run=fake_run([], list_out=out)).buses() == ["org.mpris.MediaPlayer2.vlc"]
+
+
 def test_state_says_whether_the_player_supports_shuffle_and_repeat():
     data = json.loads(json.dumps(GETALL))
     st = MusicClient(run=fake_run([])).state()

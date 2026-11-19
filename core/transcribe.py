@@ -118,19 +118,21 @@ def make_stt(cfg: dict, secrets, opener=urllib.request.urlopen, resolver=None) -
 
 class TranscriptBuffer:
     def __init__(self):
-        self._lines, self._lock = [], threading.Lock()
+        self._lines, self._lock, self._listeners = [], threading.Lock(), []
+
+    def subscribe(self, callback) -> None:
+        """`callback(line)` runs for every new line as it is added (on the thread that transcribed it)."""
+        self._listeners.append(callback)
 
     def add(self, speaker: str, text: str):
         if text.strip():
+            line = {"t": time.strftime("%H:%M:%S"), "speaker": speaker, "text": text.strip(),
+                    "question": speaker == "Them" and is_question(text)}
             with self._lock:
-                self._lines.append({"t": time.strftime("%H:%M:%S"), "speaker": speaker, "text": text.strip(),
-                                    "question": speaker == "Them" and is_question(text)})
+                self._lines.append(line)
                 del self._lines[:-400]
-
-    def questions(self, limit: int = 5) -> list:
-        """The most recent questions from the other side, oldest first."""
-        with self._lock:
-            return [dict(ln) for ln in self._lines if ln.get("question")][-limit:]
+            for callback in self._listeners:
+                callback(dict(line))
 
     def lines(self, since: int = 0) -> list:
         with self._lock:

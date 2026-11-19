@@ -18,11 +18,11 @@ def run_web() -> int:
     import webshell as shell
     from core.api import build_dispatcher
     from core.bridge import Bridge
-    from core.db import Database
+    from core.db import Database, default_path
     from core.kwin import Stealth
     from core.meeting import MeetingService
     from core.recorder import Recorder
-    from core.recording import RecordingStore
+    from core.recording import RecordingStore, ScreenMemory
     from core.settings import Settings
 
     shell.register_scheme()
@@ -42,7 +42,7 @@ def run_web() -> int:
     stealth = Stealth()
     if Settings(db).get("stealth") != "0":
         stealth.enable()  # hide NOVA's windows from capture/sharing, pin the pill on top (before windows exist)
-    recorder = Recorder(RecordingStore(db))
+    recorder = Recorder(RecordingStore(db), memory=ScreenMemory(default_path().parent / "screen_token"))
     use_tray = tray.available()
     def restart():
         """Start a fresh NOVA a moment after this one quits (the single-instance guard needs us gone first)."""
@@ -52,14 +52,17 @@ def run_web() -> int:
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         QMetaObject.invokeMethod(app, "quit", Qt.ConnectionType.QueuedConnection)   # thread-safe
 
-    from core.db import default_path
     from core.fs_browse import FolderBrowser
     from core.library import MusicLibrary
     from core.localplayer import LocalPlayer
+    from core.mpris import MprisServer
+    from core.bluetooth import Bluetooth
     library = MusicLibrary(Settings(db), FolderBrowser(), index_path=default_path().parent / "music_index.json")
     player = LocalPlayer(library)
+    mpris = MprisServer(player, library)
+    mpris.start()          # media keys and Bluetooth headset buttons can now reach the player
     api = build_dispatcher(db, launcher, recorder=recorder, meeting=meeting, stealth=stealth, restart=restart,
-                           library=library, local_player=player)
+                           library=library, local_player=player, bluetooth=Bluetooth(mpris))
     library.start()        # look through the saved music folders in the background
     window = shell.MainWindow(Bridge(api), WEB_OUT, use_tray=use_tray, art=api.art)
     quick = pill.Pill(api, recorder.state)
@@ -76,6 +79,7 @@ def run_web() -> int:
     app.aboutToQuit.connect(recorder.shutdown)   # finalize an active recording before exiting
     app.aboutToQuit.connect(window.shutdown)
     app.aboutToQuit.connect(stealth.disable)
+    app.aboutToQuit.connect(mpris.stop)
     app.aboutToQuit.connect(api.vaults.close)   # built-in vaults: save edits from other apps, remove temporary copies
     code = app.exec()
     db.close()

@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # NOVA
 
 Local-first personal command center for Kubuntu/Linux. No cloud, no accounts, never runs as root.
@@ -35,7 +34,11 @@ A second launch just raises the running window. Closing the window hides NOVA to
 - **Screen recording** (Meeting page) — KDE's picker lets you choose a whole screen or one window; audio: none / mic /
   system sound / both (per recording, off by default). Capture runs in a separate helper process
   (`capture/nova_capture.py`: xdg-desktop-portal → PipeWire → GStreamer VP8) so it can never freeze NOVA; audio is
-  recorded with ffmpeg and muxed in when you stop (no re-encoding). Saved to `~/Videos/Meeting/<Title> <date>.webm`;
+  recorded with ffmpeg and muxed in when you stop (no re-encoding). Saved to `<Title> <date>.webm` in your recordings folder
+  (default `~/Videos/Meeting`; change it in Settings → Recordings folder). "Remember my screen" asks the desktop to remember
+  the screen you picked, so the next recording starts without the picker. If this computer can't capture the screen yet
+  (e.g. the GStreamer Python bindings are missing), the recorder says so and installs the missing packages in one click
+  (Settings → Required programs → screen capture);
   raw parts stay in `.parts/` (NOVA never deletes files). Needs system GStreamer (`gstreamer1.0-pipewire`,
   `gstreamer1.0-plugins-good`, already part of a normal KDE install).
 - **Meeting automation** — optional agenda/context and "notes to keep at hand" before you start. When you
@@ -44,16 +47,20 @@ A second launch just raises the running window. Closing the window hides NOVA to
 - **Assistant** — chat with OpenRouter / Gemini / Groq / Mistral / Cerebras / any OpenAI-compatible or local
   (Ollama) endpoint; keys live in KDE Wallet (private-file fallback). Adding a key checks it and **picks the model
   automatically** (shown, with the full list to browse and override; replaced automatically if a model disappears). Dictate with the mic, or "Listen to the call"
-  (system sound = Them, optional mic = Me) and press "Answer the last question". Speech segments go to your
+  (system sound = Them, optional mic = Me): questions from "Them" are **answered automatically** — no button — with short,
+  professional, speakable answers (Settings → Answers: on/off, speed Instant/Fast/Careful, Brief/Detailed, text size).
+  The answer appears in the Assistant, beside the timer on the Meeting page, and in the floating pill. Speech segments go to your
   speech-to-text provider (Groq Whisper by default). Only *speech* is uploaded: a local Silero VAD (onnxruntime, model fetched
   once by `start.sh` / `tools/fetch_vad_model.py`) needs 150 ms of real speech to open a segment and ignores noise, music,
   keyboards and silence (falls back to a simpler detector without the model). Your microphone is also cleaned first
   (high-pass + noise suppression; RNNoise if `~/.local/share/nova/models/rnnoise.rnnn` exists). Questions from "Them" are
   detected and highlighted in the live transcript.
 - **Hidden from capture** — on KDE, NOVA's windows are excluded from screen sharing/recording and the pill is kept
-  on top (a constant KWin script, unloaded on quit; Settings → Privacy in meetings).
+  on top (a constant KWin script; Settings → Privacy in meetings). Switching it off takes effect immediately: a second
+  constant script hands every open NOVA window back to normal, no restart needed.
 - **Floating pill** — always-on-top panel shown during meetings: timer, Pause, Stop (two clicks), `+ Note`, a Notes
-  list of what you wrote, and the AI chat (same conversation as the Assistant page, with what it can see); also
+  list of what you wrote, and the AI chat (same conversation as the Assistant page, with what it can see; drag its
+  bottom-right corner to any size, A−/A+ for text size, Auto-answer switch); also
   `start.sh --quick-note` (bind it to a KDE shortcut) for a timestamped note, or a normal note when idle.
 - **Keyboard** — Ctrl+K palette, `?` help, Ctrl+1..6 pages, Ctrl+N new, Ctrl+F search, Ctrl+S save,
   Ctrl+Enter save & run, Delete removes the selected item (with confirm).
@@ -61,10 +68,17 @@ A second launch just raises the running window. Closing the window hides NOVA to
 - **Music** — shows what Elisa (MPRIS) is playing with a live visualizer driven by the real audio output
   (ffmpeg → FFT, only while the page is open and playing; simulated animation if capture is unavailable).
   Styles: bars / wave / orb / rings / vinyl; colours from album art or custom; sensitivity, smoothing, density,
-  glow, mirror. Play/pause/next/prev/seek/volume/shuffle/repeat.
-- **Storage** (from your `storage` script) — disk gauges, per-category sizes, preview (dry run), clean,
-  emergency cleanup, largest files. User-level items run as you; system items (apt, journal, crash/old logs,
-  snap, Docker cache) run through a root-owned helper with a fixed action list via `pkexec` (see below).
+  glow, mirror. Play/pause/next/prev/seek/volume/shuffle/repeat. NOVA's own player ("My folder") registers as a standard
+  MPRIS player (`core/mpris.py`), so the media keys and the buttons of **Bluetooth** headsets, speakers and car kits
+  control it; Settings → Bluetooth control shows the connected devices and can start BlueZ's `mpris-proxy` so the
+  device also shows the song and progress.
+- **Storage** (the `storage` script, now built in) — drive gauges found from the mounted drives, per-category sizes,
+  preview (dry run), clean, emergency cleanup, drive health (Btrfs allocation/errors/scrub, SMART), a folder-size
+  browser and a largest-files search, with delete to the Trash or permanently (home and data drives only; keys,
+  passwords and NOVA's data are protected). Only cleanups that fit this computer are offered (zypper, snapper, apt,
+  snap, Docker, Flatpak, npm/pnpm…). User-level items run as you; system items (package caches, old kernels, snapshot
+  retention, journal, crash/old logs, snap, Docker cache) run through a root-owned helper with a fixed action list via
+  `pkexec`. After updating NOVA run `sudo ./helper/install.sh` once to refresh the installed helper.
 - **Private vault** (CryFS, managed by NOVA itself - no shell script) — hidden: on the Home page type `priti` or hold
   `I`+`L`+`U`. Password dialog → mount; then an in-app file browser (browse, preview text/images, open in another app,
   new folder, rename; no delete). States: locked / unlocking / unlocked / locking / error, always read from the real mount

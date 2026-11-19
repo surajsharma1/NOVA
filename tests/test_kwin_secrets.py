@@ -6,7 +6,7 @@ from types import SimpleNamespace as R
 import pytest
 
 from core import kwin
-from core.kwin import PLUGIN, SCRIPT, Stealth
+from core.kwin import PLUGIN, RELEASE_SCRIPT, SCRIPT, Stealth
 from core.secrets import SecretStore
 
 
@@ -56,12 +56,39 @@ def test_stealth_failure_modes_are_friendly(tmp_path):
     assert not Stealth(run=boom, path=tmp_path / "v.js").enable()["ok"]
 
 
-def test_stealth_disable_unloads_and_removes_file(tmp_path):
+def test_stealth_disable_releases_open_windows_then_unloads(tmp_path):
     calls = []
     s = Stealth(run=fake_run(calls), path=tmp_path / "s.js")
     s.enable()
+    calls.clear()
+    r = s.disable()
+    assert r["ok"] and not s.loaded and not (tmp_path / "s.js").exists()
+    assert [c[6] for c in calls] == ["unloadScript", "loadScript", "run", "unloadScript"]   # the release script ran before unloading
+
+
+def test_release_script_undoes_what_the_stealth_script_does_and_is_constant(tmp_path):
+    s = Stealth(run=fake_run([]), path=tmp_path / "s.js")
+    s.enable()
+    seen = []
+    s._start = lambda source: seen.append(source) or ""
     s.disable()
-    assert calls[-1][6] == "unloadScript" and not (tmp_path / "s.js").exists() and not s.loaded
+    assert seen == [RELEASE_SCRIPT]
+    assert "excludeFromCapture = false" in RELEASE_SCRIPT and "keepAbove = false" in RELEASE_SCRIPT and "%(" not in RELEASE_SCRIPT
+    assert "eval(" not in RELEASE_SCRIPT and "callDBus" not in RELEASE_SCRIPT and "Process" not in RELEASE_SCRIPT
+
+
+def test_disable_when_never_enabled_does_not_touch_kwin():
+    calls = []
+    r = Stealth(run=fake_run(calls)).disable()
+    assert r["ok"] and calls == []
+
+
+def test_disable_reports_failure_and_stays_enabled(tmp_path):
+    s = Stealth(run=fake_run([]), path=tmp_path / "s.js")
+    s.enable()
+    s._run = fake_run([], fail=("run",))
+    r = s.disable()
+    assert not r["ok"] and "may stay hidden" in r["message"] and s.loaded
 
 
 def test_pill_title_matches_script():

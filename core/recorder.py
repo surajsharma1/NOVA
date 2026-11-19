@@ -2,26 +2,23 @@
 GStreamer + PipeWire, KDE's picker for a screen OR a window), so a capture problem cannot freeze NOVA.
 Audio is recorded separately with ffmpeg and muxed in when you stop. Never deletes any file."""
 import json
-import os
-import shutil
 import subprocess
 import threading
 import time
 from pathlib import Path
 
 from core import recording as R
+from core.deps import system_python
 
 HELPER = Path(__file__).resolve().parent.parent / "capture" / "nova_capture.py"
 ACTIVE = ("starting", "recording", "finishing")
 
 
-def system_python() -> str:
-    return "/usr/bin/python3" if os.access("/usr/bin/python3", os.X_OK) else (shutil.which("python3") or "python3")
-
-
 class Recorder:
     def __init__(self, store: R.RecordingStore, popen=subprocess.Popen, helper=HELPER, python=None,
-                 audio_factory=R.AudioCapture, discover=R.discover_audio, mux=R.mux, clock=time.time):
+                 audio_factory=R.AudioCapture, discover=R.discover_audio, mux=R.mux, clock=time.time, memory=None):
+        """`memory`: a ScreenMemory that lets "remember my screen" skip the picker; None switches that feature off."""
+        self._memory = memory
         self._store, self._popen, self._helper, self._python = store, popen, str(helper), python or system_python()
         self._audio_factory, self._discover, self._mux, self._clock = audio_factory, discover, mux, clock
         self._lock = threading.Lock()
@@ -47,6 +44,13 @@ class Recorder:
         self._thread = threading.Thread(target=self._run, args=(o,), daemon=True, name="recorder")
         self._thread.start()
         return {"recordingId": rec_id}
+
+    def remembered(self) -> bool:
+        return bool(self._memory and self._memory.get())
+
+    def forget_screen(self) -> None:
+        if self._memory:
+            self._memory.clear()
 
     def stop(self) -> None:
         proc = self._proc
@@ -87,7 +91,11 @@ class Recorder:
                                             stderr=subprocess.DEVNULL, text=True, start_new_session=True)
         except (OSError, R.RecordingError) as e:
             return self._fail(rec_id, f"Could not start the capture helper: {e}")
-        self._send(proc, {"cmd": "start", "out": paths["video"], "fps": 30})
+        remember = bool(o.get("remember")) and self._memory is not None
+        start = {"cmd": "start", "out": paths["video"], "fps": 30}
+        if remember:
+            start.update(remember=True, token=self._memory.get())
+        self._send(proc, start)
         started, finished, error = None, False, ""
         for line in proc.stdout:
             try:
@@ -97,6 +105,8 @@ class Recorder:
             kind = ev.get("event")
             if kind == "portal":
                 self._set("starting", ev.get("message", ""))
+            elif kind == "screen_token" and remember:
+                self._memory.set(ev.get("token"))
             elif kind == "recording":
                 warn = ""
                 try:  # start audio at the same instant the video starts, so they stay in sync

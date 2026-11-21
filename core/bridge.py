@@ -19,6 +19,7 @@ from core.deps import DepsError
 from core.vault import VaultError
 from core.recording import RecordingError
 from core.system import CommandError
+from core.webapps import WebAppError
 from core.workflows import WorkflowError
 
 log = logging.getLogger("nova.bridge")
@@ -51,7 +52,7 @@ def _bool(p: dict, key: str) -> bool:
 
 
 class Dispatcher:
-    FRIENDLY = (ApiError, CommandError, WorkflowError, MeetingError, RecordingError, MusicError, StorageError, FileAccessError, BluetoothError, VaultError, DepsError, AiError, DockerError)
+    FRIENDLY = (ApiError, CommandError, WorkflowError, MeetingError, RecordingError, MusicError, StorageError, FileAccessError, BluetoothError, VaultError, DepsError, AiError, DockerError, WebAppError)
 
     def __init__(self):
         self._handlers = {}

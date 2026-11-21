@@ -143,10 +143,14 @@ class MainWindow(QMainWindow):
         self.view.load(QUrl(dev or HOME_URL))
 
     # ---- tray / lifecycle
+    on_shown = None   # optional callback: ask the compositor itself to bring the window forward (see core.kwin.activate_main_window)
+
     def show_window(self):
         self.showNormal()
         self.raise_()
         self.activateWindow()
+        if self.on_shown:
+            self.on_shown()
 
     def quit_app(self):
         self.quitting = True

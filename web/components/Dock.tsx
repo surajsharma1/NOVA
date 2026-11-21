@@ -14,6 +14,7 @@ export const APPS: { href: string; label: string; icon: ReactNode }[] = [
   { href: "/projects/", label: "Projects", icon: I(<><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></>) },
   { href: "/docker/", label: "Docker", icon: I(<><rect x="3" y="11" width="4" height="3" /><rect x="8" y="11" width="4" height="3" /><rect x="13" y="11" width="4" height="3" /><rect x="8" y="7" width="4" height="3" /><path d="M2 15c1 4 5 6 10 6 6 0 9-3 10-8-1 0-2-.3-3-1" /></>) },
   { href: "/workflows/", label: "Workflows", icon: I(<><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="12" r="2.5" /><circle cx="6" cy="18" r="2.5" /><path d="M8.5 6H12a3 3 0 0 1 3 3v.5M8.5 18H12a3 3 0 0 0 3-3v-.5" /></>) },
+  { href: "/webapps/", label: "Web Apps", icon: I(<><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.6 2.8 4 5.8 4 9s-1.4 6.2-4 9c-2.6-2.8-4-5.8-4-9s1.4-6.2 4-9z" /></>) },
   { href: "/meeting/", label: "Meeting", icon: I(<><rect x="3" y="6" width="13" height="12" rx="2" /><path d="M16 10l5-3v10l-5-3" /></>) },
   { href: "/music/", label: "Music", icon: I(<><path d="M9 18V5l11-2v13" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" /></>) },
   { href: "/storage/", label: "Storage", icon: I(<><ellipse cx="12" cy="6" rx="8" ry="3" /><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" /></>) },

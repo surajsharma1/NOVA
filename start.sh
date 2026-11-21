@@ -30,6 +30,15 @@ if [ ! -f "${XDG_DATA_HOME:-$HOME/.local/share}/nova/models/silero_vad.onnx" ]; 
     .venv/bin/python tools/fetch_vad_model.py >/dev/null 2>&1 || echo "[nova] note: could not fetch the voice-detection model; using the basic detector"
 fi
 
+# Nova's offline voice for spoken answers (Piper, ~63 MB, checked against pinned hashes). Optional: without it answers are text only.
+if [ ! -f "${XDG_DATA_HOME:-$HOME/.local/share}/nova/models/voice/en_US-lessac-medium.onnx" ]; then
+    echo "[nova] downloading Nova's voice (~63 MB, once)..."
+    .venv/bin/python tools/fetch_voice_model.py >/dev/null 2>&1 || echo "[nova] note: could not fetch the voice; answers will be text only"
+fi
+
+# Turn the AI on: questions go to the provider set up in Assistant → Setup (only the TEXT of what you said is sent). Use NOVA_LOCAL_ONLY=1 for web-search-only.
+export NOVA_LOCAL_ONLY="${NOVA_LOCAL_ONLY:-0}"
+
 [ "${1:-}" = "--qml" ] && exec .venv/bin/python main.py --qml
 
 # --- web UI (Next.js static export in web/out) ---

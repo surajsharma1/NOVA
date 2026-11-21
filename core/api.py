@@ -34,7 +34,9 @@ from core.library import MusicLibrary
 from core.localplayer import valid_command
 from core.bluetooth import Bluetooth
 from core.notes_style import NotesStyle
+from assistant.mic import list_inputs
 from core.settings import Settings
+from core.webapps import WebAppStore
 from core.system import safe_argv
 from core.workflow_runner import SystemActions, WorkflowRunner, WorkflowService
 from core.workflows import TEMPLATES, WorkflowError, WorkflowStore, validate_steps
@@ -51,7 +53,7 @@ API_VERSION = 15   # bump together with web/lib/version.ts whenever the UI<->eng
 def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=None, meeting=None,
                      vaults=None, music=None, spectrum=None, storage=None, secrets=None, stealth=None,
                      ai_deps=None, docker=None, restart=None, authenticate=None, library=None, local_player=None,
-                     bluetooth=None, files=None) -> Dispatcher:
+                     bluetooth=None, files=None, webapps_host=None) -> Dispatcher:
     d = Dispatcher()
     notes, settings = NoteStore(db), Settings(db)
     profile = Profile(settings, authenticate) if authenticate else Profile(settings)
@@ -107,7 +109,7 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
         s = settings.all()
         return {"editor_cmd": s["editor_cmd"], "terminal_cmd": s["terminal_cmd"],
                 "start_in_tray": autostart.is_enabled(), "launcher": launcher_path,
-                "stealth": settings.get("stealth") != "0",
+                "stealth": settings.get("stealth") != "0", "mic_source": settings.get("mic_source"),
                 "recordings_dir": str(recordings_dir()), "recordings_dir_custom": bool(settings.get("recordings_dir"))}
 
     def settings_set(p):
@@ -124,6 +126,11 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
             value = _str(p, "value").strip()
             set_recordings_dir(value)          # raises with a plain-language reason when the folder can't be used
             settings.set("recordings_dir", value)
+        elif key == "mic_source":
+            value = _str(p, "value").strip()
+            if value and not any(i["name"] == value for i in list_inputs()):
+                raise ApiError("That microphone isn't connected")
+            settings.set("mic_source", value)
         elif key in ("editor_cmd", "terminal_cmd"):
             v = _str(p, "value").strip()
             if len(v) > 200:
@@ -134,6 +141,7 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
             raise ApiError("Unknown setting")
         return settings_all(p)
 
+    reg("mic.list", lambda p: {"inputs": list_inputs(), "selected": settings.get("mic_source")})
     reg("settings.getAll", settings_all)
     reg("settings.set", settings_set)
 
@@ -475,6 +483,56 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
             output.finish(sid)
         except Exception:  # noqa: BLE001
             pass
+    # ---- Web Apps: websites opened as apps inside NOVA (each with its own saved login)
+    webapps = WebAppStore(settings)
+    host = webapps_host
+
+    def need_host():
+        if host is None:
+            raise ApiError("Web Apps need the NOVA window")
+        return host
+
+    def wa_item(a):
+        return {"id": a.id, "name": a.name, "url": a.url, "host": a.host, "open": bool(host and host.is_open(a.id)), "chrome": bool(host and host.uses_chrome(a.id))}
+
+    def wa_show(p):
+        need_host().show_app(_str(p, "id"), _int(p, "x"), _int(p, "y"), _int(p, "w"), _int(p, "h"))
+        return {}
+
+    def wa_remove(p):
+        app_id = _str(p, "id")
+        if host is not None:
+            host.forget(app_id)
+        return {"removed": webapps.remove(app_id)}
+
+    def wa_nav(p):
+        action = _str(p, "action")
+        if action not in ("back", "forward", "reload", "home"):
+            raise ApiError("Unknown action")
+        need_host().navigate(_str(p, "id"), action)
+        return {}
+
+    if host is not None:
+        host.set_lock_check(lambda: profile.lock_enabled and not profile.unlocked)
+
+    def lock_now(p):
+        result = profile.lock()
+        if host is not None:
+            host.hide_all()                     # the tabs float above NOVA's page: hide them before the lock screen appears
+        return result
+
+    reg("auth.lock", lock_now)                  # replaces the plain registration above
+    reg("webapps.list", lambda p: [wa_item(a) for a in webapps.list()])
+    reg("webapps.add", lambda p: wa_item(webapps.add(_str(p, "name"), _str(p, "url"))))
+    reg("webapps.remove", wa_remove)
+    reg("webapps.show", wa_show)
+    reg("webapps.hide", lambda p: (need_host().hide_all(), {})[1])
+    reg("webapps.nav", wa_nav)
+    reg("webapps.go", lambda p: {"result": need_host().go(_str(p, "id"), _str(p, "text"))})
+    reg("webapps.info", lambda p: need_host().info(_str(p, "id")))
+    reg("webapps.close", lambda p: (need_host().close_app(_str(p, "id")), {})[1])
+    reg("webapps.browser", lambda p: {"ok": need_host().open_in_browser(_str(p, "id"))})
+
     d.art = library.art_for           # the shell serves song thumbnails at nova://art/<id>
     d.library = library
     return d

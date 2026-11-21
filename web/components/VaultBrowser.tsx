@@ -16,7 +16,7 @@ const field = "h-9 rounded-full border border-[#e9e2d0]/20 bg-black/40 px-4 text
 const PICKER_Z = "z-[70]";
 
 const sorted = (items: VaultItem[], key: SortKey, dir: 1 | -1) =>
-  [...items].sort((a, b) => {
+  items.toSorted((a, b) => {
     if (a.dir !== b.dir) return a.dir ? -1 : 1;                      // folders always first
     const c = key === "name" ? a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) : a[key] - b[key];
     return (c || a.name.localeCompare(b.name)) * dir;

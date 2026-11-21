@@ -3,6 +3,8 @@ DEFAULTS = {
     "editor_cmd": "code",
     "terminal_cmd": "konsole",
     "start_in_tray": "0",
+    "mic_source": "",          # "" = this device's built-in microphone; otherwise the name of the input chosen in Settings
+    "assistant": "1",          # "Hey Nova" voice assistant listens while NOVA runs (toggle in the tray menu)
 }
 
 

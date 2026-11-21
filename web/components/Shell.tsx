@@ -1,7 +1,8 @@
 "use client";
 import type { ReactNode } from "react";
 import { ShortcutProvider } from "@/lib/shortcuts";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect } from "react";
 import { ToastProvider } from "@/lib/toast";
 import { BackgroundLayer, BackgroundProvider } from "./Background";
 import { Dock } from "./Dock";
@@ -14,7 +15,10 @@ import { VersionGuard } from "./VersionGuard";
 
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
+  const router = useRouter();
   const home = path === "/";
+  // lets the desktop side (a voice command, the tray) send this window to a page without reloading it
+  useEffect(() => { (window as unknown as { __novaGo?: (p: string) => void }).__novaGo = (p) => router.push(p); }, [router]);
   return (
     <ToastProvider>
       <ShortcutProvider>

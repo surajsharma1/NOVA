@@ -181,7 +181,7 @@ export function Assistant() {
       </div>
       <div className="flex items-end gap-2">
         <textarea className={`${areaCls} !h-[52px]`} rows={2} value={text} placeholder="Type a question…  (Enter to send, Shift+Enter for a new line)"
-          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void ask(text, listening); } }} />
+          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void ask(text, listening); } }} />
         <Button onClick={toggleDictation} className={dict?.status === "recording" ? "!border-danger !text-danger" : ""} title="Dictate with your microphone">
           {!dict ? "🎤" : dict.status === "recording" ? "■ Stop" : "…"}
         </Button>

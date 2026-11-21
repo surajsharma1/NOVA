@@ -27,7 +27,7 @@ export type MeetingSession = {
   noteId?: number | null; exportPath?: string; agenda?: string; context?: string;
 };
 
-export type AppSettings = { editor_cmd: string; terminal_cmd: string; start_in_tray: boolean; launcher: string; stealth: boolean; recordings_dir: string; recordings_dir_custom: boolean };
+export type AppSettings = { editor_cmd: string; terminal_cmd: string; start_in_tray: boolean; launcher: string; stealth: boolean; recordings_dir: string; recordings_dir_custom: boolean; mic_source: string };
 
 export type RecState = { status: "idle" | "starting" | "recording" | "finishing" | "failed"; recordingId: number | null; message: string };
 export type Recording = {

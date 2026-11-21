@@ -5,6 +5,8 @@ PlayQueue holds the order rules (shuffle, repeat, next/previous) with no Qt in i
 import math
 import random
 
+from core.audio_combine import CombinedOutput
+
 LOOPS = ("None", "Track", "Playlist")
 DEVICE_CHECK_MS = 2000   # how often to re-check which output is the system default
 MAX_SKIPS = 20          # unplayable files skipped in a row before giving up
@@ -89,6 +91,11 @@ class PlayQueue:
         return self.current
 
 
+def wanted_output(default_id, combined_id, available_ids):
+    """The device the sound should go to: the all-Bluetooth sink when it exists (and Qt can see it yet), else the system default."""
+    return combined_id if combined_id and combined_id in available_ids else default_id
+
+
 def output_to_switch_to(default_id, current_id):
     """The device id the player should move to, or None when it is already on the system's default output (or none exists).
     Qt keeps an audio output on the device it was created with, so a Bluetooth headset that connects later gets no sound."""
@@ -119,6 +126,7 @@ class LocalPlayer:
         self._player.setAudioOutput(self._out)
         # follow the system's default output: Bluetooth headsets connect and disconnect while NOVA is running
         self._devices = QMediaDevices(self._worker)
+        self._combined = CombinedOutput()
         self._devices.audioOutputsChanged.connect(self._follow_default_output)
         self._follow_default_output()
         self._volume, self._error, self._skips = 1.0, "", 0
@@ -187,10 +195,13 @@ class LocalPlayer:
 
     def _follow_default_output(self) -> None:
         """Move the sound to the system's current default output (e.g. a Bluetooth headset that just connected)."""
+        by_id = {bytes(d.id()): d for d in self._devices.audioOutputs()}
         default = self._devices.defaultAudioOutput()
-        target = output_to_switch_to(bytes(default.id()), bytes(self._out.device().id()))
-        if target is not None:
-            self._out.setDevice(default)
+        # two or more Bluetooth devices connected: play to all of them through one combined sink
+        combined = self._combined.sync()
+        wanted = wanted_output(bytes(default.id()), combined.encode() if combined else None, by_id)
+        if output_to_switch_to(wanted, bytes(self._out.device().id())) is not None:
+            self._out.setDevice(by_id.get(wanted, default))
 
     def _resume(self) -> None:
         """Keep playing the current song, or start the first one when nothing has been chosen yet. Does nothing while playing."""

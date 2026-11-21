@@ -104,3 +104,10 @@ def test_commands_are_validated(name, val, ok):
 ])
 def test_player_follows_the_system_default_output(default, current, expected):
     assert output_to_switch_to(default, current) == expected
+
+
+def test_wanted_output_prefers_combined_sink_when_visible():
+    from core.localplayer import wanted_output
+    assert wanted_output(b"default", b"nova_combined", {b"default", b"nova_combined"}) == b"nova_combined"
+    assert wanted_output(b"default", b"nova_combined", {b"default"}) == b"default"
+    assert wanted_output(b"default", None, {b"default"}) == b"default"

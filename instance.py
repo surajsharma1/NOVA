@@ -6,10 +6,10 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 NAME = f"nova-{os.getuid()}"
 
 
-def send(command: str) -> bool:
+def send(command: str, name: str = NAME) -> bool:
     """If another NOVA is up, hand it `command` and return True."""
     s = QLocalSocket()
-    s.connectToServer(NAME)
+    s.connectToServer(name)
     if s.waitForConnected(300):
         s.write(command.encode())
         s.waitForBytesWritten(300)
@@ -18,9 +18,9 @@ def send(command: str) -> bool:
     return False
 
 
-def listen(handlers: dict) -> QLocalServer:
+def listen(handlers: dict, name: str = NAME) -> QLocalServer:
     """handlers: {"show": fn, "note": fn}. Unknown commands are ignored."""
-    QLocalServer.removeServer(NAME)  # clear a stale socket from a crash
+    QLocalServer.removeServer(name)  # clear a stale socket from a crash
     server = QLocalServer()
     server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)  # only this user
 
@@ -35,5 +35,5 @@ def listen(handlers: dict) -> QLocalServer:
         sock.readyRead.connect(read)
         sock.disconnected.connect(sock.deleteLater)
     server.newConnection.connect(on_connection)
-    server.listen(NAME)
+    server.listen(name)
     return server

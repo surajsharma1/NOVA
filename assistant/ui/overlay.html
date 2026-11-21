@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nova</title>
+<style>
+/* A Siri-style bar: a slim gradient pill (orb · what you said · mic) that grows into ONE conversation box. Only the current exchange is shown. */
+:root { --ink: #fff; --muted: rgba(255,255,255,.62); --danger: #ff6b7a; --ok: #3dd68c;
+  --font: ui-sans-serif, Inter, "Noto Sans", system-ui, sans-serif;
+  --c1: #2c3fb8; --c2: #6a2b94; --c3: #8d1f3b; }              /* the bar's three colours; they shift with the state */
+* { box-sizing: border-box; margin: 0; }
+html, body { background: transparent; overflow: hidden; font-family: var(--font); color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; }
+body { padding: 10px; }
+.shell { position: relative; width: 440px; border-radius: 32px; overflow: hidden; background: #07070b; border: 1px solid rgba(255,255,255,.17);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.34), 0 18px 44px -10px rgba(0,0,0,.85), 0 0 46px -12px var(--c2);
+  opacity: 0; transform: translateY(-14px) scale(.955); transform-origin: 50% 0;
+  transition: opacity .30s ease, transform .52s cubic-bezier(.2,1.15,.3,1), border-radius .45s cubic-bezier(.2,.9,.3,1), box-shadow .6s ease; }
+.shell.in { opacity: 1; transform: none; }
+.shell.out { opacity: 0; transform: translateY(-8px) scale(.975); transition: opacity .22s ease, transform .26s ease; }
+.shell.open { border-radius: 28px; }
+
+/* ---- the bar ---- */
+.bar { position: relative; height: 62px; display: flex; align-items: center; gap: 12px; padding: 0 12px 0 14px; cursor: grab;
+  background: linear-gradient(90deg, var(--c1), var(--c2) 48%, var(--c3)); background-size: 125% 100%; animation: drift 9s ease-in-out infinite alternate;
+  transition: --c1 .6s; }
+.bar::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(255,255,255,.26), rgba(255,255,255,.04) 52%, rgba(0,0,0,.18)); }
+.bar::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(70% 140% at 12% 0%, rgba(255,255,255,.18), transparent 60%); }
+@keyframes drift { from { background-position: 0% 50%; } to { background-position: 100% 50%; } }
+.orb { position: relative; width: 36px; height: 36px; flex: none; }
+#orb { position: absolute; left: -14px; top: -14px; width: 64px; height: 64px; pointer-events: none; }
+.css-orb { display: none; position: absolute; inset: 2px; border-radius: 50%; background: conic-gradient(from 0deg, #7c5cff, #40c7f2, #c77dff, #7c5cff); animation: spin 5s linear infinite; }
+.no-gl #orb { display: none; } .no-gl .css-orb { display: block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#said { position: relative; flex: 1; min-width: 0; font-size: 17px; font-weight: 500; letter-spacing: .005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-shadow: 0 1px 8px rgba(0,0,0,.25); transition: opacity .2s ease, transform .3s ease; }
+#said.swap { opacity: 0; transform: translateY(5px); }
+#said.dim { color: var(--muted); font-weight: 400; }
+#said.dots::after { content: ""; display: inline-block; width: 1.3em; text-align: left; animation: dots 1.2s steps(4) infinite; }
+@keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+.mic { position: relative; flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; cursor: pointer; color: #7b2a5e; background: rgba(255,255,255,.9);
+  box-shadow: 0 2px 10px rgba(0,0,0,.3), inset 0 -2px 4px rgba(120,40,90,.18); display: grid; place-items: center; transition: transform .15s ease, background .25s ease; }
+.mic:hover { transform: scale(1.06); } .mic:active { transform: scale(.95); }
+.mic svg { width: 19px; height: 19px; transition: opacity .2s ease, transform .25s ease; }
+.mic .ring { position: absolute; inset: -4px; border-radius: 50%; border: 2px solid rgba(255,255,255,.55); opacity: 0; transform: scale(var(--lv, 1)); transition: transform .08s linear, opacity .2s; }
+.listening .mic .ring { opacity: 1; }
+.mic .eq, .mic .spin { position: absolute; display: none; }
+.speaking .mic svg.glyph, .thinking .mic svg.glyph { opacity: 0; transform: scale(.6); }
+.speaking .mic .eq { display: flex; gap: 3px; align-items: center; height: 18px; }
+.eq i { width: 3px; border-radius: 2px; background: #7b2a5e; animation: eq 0.9s ease-in-out infinite; height: 6px; }
+.eq i:nth-child(2) { animation-delay: .15s; } .eq i:nth-child(3) { animation-delay: .3s; } .eq i:nth-child(4) { animation-delay: .45s; }
+@keyframes eq { 0%,100% { height: 5px; } 50% { height: 18px; } }
+.thinking .mic .spin { display: block; width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid rgba(123,42,94,.25); border-top-color: #7b2a5e; animation: spin .8s linear infinite; }
+
+/* state colours (the gradient follows what Nova is doing) */
+.idle { --c1: #2a3254; --c2: #41305c; --c3: #502a3a; }
+.listening { --c1: #2c3fb8; --c2: #6a2b94; --c3: #8d1f3b; }
+.thinking { --c1: #1f56c4; --c2: #3b6fd9; --c3: #7a3aa6; }
+.speaking { --c1: #5a2fb0; --c2: #a0307e; --c3: #cf4a3a; }
+.error { --c1: #5a1f2b; --c2: #8a2438; --c3: #a83a3a; }
+.failed { --c1: #3b2a2f; --c2: #4a2a34; --c3: #5a2f32; }
+
+/* ---- the answer: opens below the bar, inside the same box ---- */
+.body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .46s cubic-bezier(.2,.9,.3,1); background: linear-gradient(180deg, #101018, #08080c); }
+.open .body { grid-template-rows: 1fr; }
+.inner { overflow: hidden; min-height: 0; }
+#answer { max-height: 300px; overflow-y: auto; padding: 16px 20px 18px; font-size: 15.5px; line-height: 1.58; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+  scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.22) transparent; opacity: 0; transform: translateY(6px); transition: opacity .3s ease .12s, transform .4s ease .1s; }
+.open #answer { opacity: 1; transform: none; }
+#answer.err { color: #ffc2c9; }
+#answer::first-line { color: #fff; }
+.body::before { content: ""; grid-row: 1; display: none; }
+/* typing is for testing only: press "/" */
+#form { display: none; padding: 0 14px 14px; gap: 8px; } #form.show { display: flex; }
+#box { flex: 1; min-width: 0; background: rgba(255,255,255,.07); color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 8px 12px; font: inherit; font-size: 13px; outline: none; user-select: text; }
+#send { width: 36px; border-radius: 14px; border: 0; color: #fff; cursor: pointer; background: linear-gradient(180deg, #7c5cff, #5a3fd6); }
+html.still *, html.still *::before, html.still *::after { transition: none !important; animation-duration: 0s !important; }   /* preview screenshots only */
+</style></head>
+<body>
+<div class="shell idle" id="shell">
+  <div class="bar" id="bar">
+    <div class="orb"><canvas id="orb"></canvas><div class="css-orb"></div></div>
+    <div id="said" class="dim">Say “Hey Nova”</div>
+    <button class="mic" id="mic" title="Close (Esc)" aria-label="Close">
+      <span class="ring"></span>
+      <svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      <span class="eq"><i></i><i></i><i></i><i></i></span><span class="spin"></span>
+    </button>
+  </div>
+  <div class="body"><div class="inner"><div id="answer"></div><form id="form" autocomplete="off"><input id="box" placeholder="Type to Nova…" maxlength="500" spellcheck="false"><button id="send" type="submit">↵</button></form></div></div>
+</div>
+<script>
+"use strict";
+const cmd = (name, params) => console.log("@@nova-cmd " + JSON.stringify({ name, ...params }));
+
+// ---- the orb ------------------------------------------------------------------------------------------------------------
+const STATES = {
+  idle:      { energy: .20, speed: .5,  a: [.46,.30,.95], b: [.20,.66,.90], c: [.66,.50,.98] },
+  listening: { energy: .60, speed: .9,  a: [.46,.30,.98], b: [.20,.72,.96], c: [.74,.46,1] },
+  thinking:  { energy: .95, speed: 1.9, a: [.32,.42,1],   b: [.20,.80,.98], c: [.55,.62,1] },
+  speaking:  { energy: .80, speed: 1.15, a: [.56,.28,1],  b: [.25,.72,.96], c: [.95,.42,.80] },
+  error:     { energy: .45, speed: .8,  a: [1,.36,.42],   b: [.60,.30,.85], c: [1,.70,.60] },
+  failed:    { energy: .10, speed: .3,  a: [.45,.20,.28], b: [.30,.20,.40], c: [.60,.35,.40] },
+};
+const cur = { energy: .2, speed: .5, level: 0, a: [...STATES.idle.a], b: [...STATES.idle.b], c: [...STATES.idle.c] };
+let target = STATES.idle, state = "idle", levelTarget = 0, t = 0, glOk = false;
+
+const FRAG = `
+precision highp float;
+uniform vec2 uRes; uniform float uTime, uEnergy, uLevel; uniform vec3 uA, uB, uC;
+vec3 mod289(vec3 x){return x-floor(x*(1./289.))*289.;} vec4 mod289(vec4 x){return x-floor(x*(1./289.))*289.;}
+vec4 permute(vec4 x){return mod289(((x*34.)+1.)*x);} vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
+float snoise(vec3 v){
+  const vec2 C=vec2(1./6.,1./3.); const vec4 D=vec4(0.,.5,1.,2.);
+  vec3 i=floor(v+dot(v,C.yyy)); vec3 x0=v-i+dot(i,C.xxx);
+  vec3 g=step(x0.yzx,x0.xyz); vec3 l=1.-g; vec3 i1=min(g.xyz,l.zxy); vec3 i2=max(g.xyz,l.zxy);
+  vec3 x1=x0-i1+C.xxx; vec3 x2=x0-i2+C.yyy; vec3 x3=x0-D.yyy; i=mod289(i);
+  vec4 p=permute(permute(permute(i.z+vec4(0.,i1.z,i2.z,1.))+i.y+vec4(0.,i1.y,i2.y,1.))+i.x+vec4(0.,i1.x,i2.x,1.));
+  float n_=0.142857142857; vec3 ns=n_*D.wyz-D.xzx; vec4 j=p-49.*floor(p*ns.z*ns.z); vec4 x_=floor(j*ns.z); vec4 y_=floor(j-7.*x_);
+  vec4 x=x_*ns.x+ns.yyyy; vec4 y=y_*ns.x+ns.yyyy; vec4 h=1.-abs(x)-abs(y); vec4 b0=vec4(x.xy,y.xy); vec4 b1=vec4(x.zw,y.zw);
+  vec4 s0=floor(b0)*2.+1.; vec4 s1=floor(b1)*2.+1.; vec4 sh=-step(h,vec4(0.));
+  vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy; vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
+  vec3 p0=vec3(a0.xy,h.x); vec3 p1=vec3(a0.zw,h.y); vec3 p2=vec3(a1.xy,h.z); vec3 p3=vec3(a1.zw,h.w);
+  vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3))); p0*=norm.x; p1*=norm.y; p2*=norm.z; p3*=norm.w;
+  vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.); m=m*m;
+  return 42.*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+}
+mat2 rot(float a){float s=sin(a),c=cos(a);return mat2(c,-s,s,c);}
+void main(){
+  vec2 p=(gl_FragCoord.xy-.5*uRes)/(.5*uRes.y);
+  float r=length(p), ang=atan(p.y,p.x), t=uTime, amp=uEnergy;
+  // living edge: a gently breathing circle that swells with the voice (low frequency only, so it stays smooth)
+  float wob=snoise(vec3(cos(ang)*.9,sin(ang)*.9,t*.45))*.022*(.4+amp);
+  float R=.64+wob+uLevel*.08+.008*sin(t*1.5);
+  float d=r-R;
+  float rr=clamp(r/R,0.,1.); float z=sqrt(max(1.-rr*rr,0.)); vec3 n=vec3(p/R,z);
+  // big, slow, smoothly blended colour masses that drift and turn inside the glass
+  vec3 q=n*.78; q.xy*=rot(t*.20); q.xz*=rot(t*.11);
+  vec2 w=vec2(snoise(q*.9+vec3(0.,0.,t*.30)),snoise(q*.9+vec3(4.2,1.7,t*.26)));
+  float f1=snoise(vec3(q.xy+w*(.55+amp*.35),q.z+t*.18))*.5+.5;
+  float f2=snoise(vec3(q.xy*1.15-w*.5+vec3(2.).xy,t*.30+3.))*.5+.5;
+  vec3 col=mix(uA,uB,smoothstep(.15,.85,f1));
+  col=mix(col,uC,smoothstep(.35,.95,f2)*.70);
+  // soft luminous core that follows the swirl (no hard lines)
+  vec2 cpos=vec2(.20*sin(t*.7)+w.x*.12,.16*cos(t*.55)+w.y*.12);
+  float core=exp(-dot(p/R-cpos,p/R-cpos)*3.2);
+  col+=mix(uC,vec3(1.),.25)*core*(.14+.20*amp);
+  // glass: darker toward the rim with a bright, soft fresnel edge and a gentle highlight
+  float fres=pow(1.-z,2.6);
+  col*=.50+.60*z;
+  col+=fres*mix(uB,vec3(1.),.25)*(.40+.34*amp);
+  vec3 L=normalize(vec3(-.40,.62,.68)); col+=pow(max(dot(reflect(-L,n),vec3(0.,0.,1.)),0.),44.)*.20*z;
+  float inside=smoothstep(.016,-.016,d);
+  float glow=exp(-max(d,0.)*4.4)*(.30+.32*amp+uLevel*.50);
+  float halo=exp(-max(d,0.)*11.)*.34;
+  float edge=(1.-smoothstep(.62,.98,abs(p.x)))*(1.-smoothstep(.62,.98,abs(p.y)));   // glow must be gone before the canvas edge
+  glow*=edge; halo*=edge;
+  vec3 outc=col*inside+mix(uB,uA,.5)*(glow+halo)*(1.-inside);
+  float alpha=clamp(inside+(glow+halo)*(1.-inside),0.,1.);
+  gl_FragColor=vec4(outc*alpha,alpha);   // premultiplied
+}`;
+const VERT = "attribute vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }";
+
+const canvas = document.getElementById("orb");
+let gl = null, prog = null, U = {};
+try {
+  gl = canvas.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: true });
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG)); gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error("link failed");
+  gl.useProgram(prog);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  for (const k of ["uRes","uTime","uEnergy","uLevel","uA","uB","uC"]) U[k] = gl.getUniformLocation(prog, k);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2); canvas.width = canvas.height = Math.round(64 * dpr);
+  gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0, 0, 0, 0);
+  glOk = true;
+} catch (e) { document.documentElement.classList.add("no-gl"); }
+
+
+const ease = (a, b, k) => a + (b - a) * k;
+let last = performance.now();
+const shell = document.getElementById("shell");
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, .08); last = now;
+  const k = 1 - Math.exp(-dt * 5);
+  cur.energy = ease(cur.energy, target.energy, k); cur.speed = ease(cur.speed, target.speed, k);
+  for (const c of ["a", "b", "c"]) for (let i = 0; i < 3; i++) cur[c][i] = ease(cur[c][i], target[c][i], k);
+  let lv = levelTarget;
+  if (state === "speaking") lv = .35 + .3 * Math.sin(now / 130) * Math.sin(now / 410 + 1) + .15 * Math.sin(now / 57);
+  cur.level = ease(cur.level, Math.max(0, Math.min(1, lv)), 1 - Math.exp(-dt * 14));
+  shell.style.setProperty("--lv", (1 + cur.level * .35).toFixed(3));
+  t += dt * cur.speed;
+  if (glOk) {
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(U.uRes, canvas.width, canvas.height); gl.uniform1f(U.uTime, t); gl.uniform1f(U.uEnergy, cur.energy); gl.uniform1f(U.uLevel, cur.level);
+    gl.uniform3fv(U.uA, cur.a); gl.uniform3fv(U.uB, cur.b); gl.uniform3fv(U.uC, cur.c);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---- the bar + the single conversation box ------------------------------------------------------------------------------
+const $ = id => document.getElementById(id), saidEl = $("said"), answerEl = $("answer");
+const LABELS = { idle: "Say “Hey Nova”", listening: "Listening", thinking: "", speaking: "", error: "", failed: "Voice is off" };
+let question = "", reported = 0, pendingFrame = 0;
+function report() {
+  pendingFrame = 0;
+  const h = Math.ceil(shell.getBoundingClientRect().height) + 20;
+  if (h !== reported) { reported = h; cmd("size", { h }); }
+}
+const queueReport = () => { if (!pendingFrame) pendingFrame = requestAnimationFrame(report); };
+new ResizeObserver(queueReport).observe(shell);                // the window follows the box while it grows and shrinks
+
+function setSaid(text, { dim = false, dots = false } = {}) {
+  const apply = () => { saidEl.textContent = text; saidEl.className = (dim ? "dim " : "") + (dots ? "dots" : ""); saidEl.classList.remove("swap"); };
+  if (saidEl.textContent === text) { saidEl.className = (dim ? "dim " : "") + (dots ? "dots" : ""); return; }
+  saidEl.classList.add("swap"); setTimeout(apply, 140);
+}
+function setAnswer(text, kind) {
+  if (!text) { shell.classList.remove("open"); setTimeout(() => { if (!shell.classList.contains("open")) answerEl.textContent = ""; }, 480); return; }
+  answerEl.textContent = text; answerEl.className = kind === "err" ? "err" : ""; answerEl.scrollTop = 0; shell.classList.add("open");
+}
+const nova = window.nova = {
+  set(s, label) {
+    state = STATES[s] ? s : "idle"; target = STATES[state];
+    shell.classList.remove("idle", "listening", "thinking", "speaking", "error", "failed"); shell.classList.add(state);
+    if (state === "idle") { question = ""; setAnswer(""); setSaid(LABELS.idle, { dim: true }); }
+    else if (state === "listening") { if (!question) setSaid("Listening", { dim: true, dots: true }); }
+    else if (state === "failed") { setSaid(label || LABELS.failed, { dim: true }); }
+    else if (state === "thinking") { setSaid(question || "Working on it", { dots: !question }); }
+  },
+  turn(role, text) {
+    if (role === "you") { question = text; setAnswer(""); setSaid(text); }                       // a new question replaces the old exchange: nothing stacks
+    else { if (!question) setSaid("Listening", { dim: true, dots: true }); setAnswer(text, role); }
+  },
+  level(x) { levelTarget = Math.max(0, Math.min(1, x * 1.4)); },
+  clear() { question = ""; setAnswer(""); setSaid(LABELS.idle, { dim: true }); },
+  show() { shell.classList.remove("out"); shell.classList.add("in"); queueReport(); },
+  hide() { shell.classList.remove("in"); shell.classList.add("out"); },
+};
+$("mic").onclick = () => cmd("close", {});
+$("form").onsubmit = e => { e.preventDefault(); const v = $("box").value.trim(); if (v) { $("box").value = ""; cmd("typed", { text: v }); } };
+addEventListener("keydown", e => {
+  if (e.key === "/" && document.activeElement !== $("box")) { e.preventDefault(); $("form").classList.add("show"); $("box").focus(); shell.classList.add("open"); }
+  else if (e.key === "Escape") { if ($("form").classList.contains("show")) { $("form").classList.remove("show"); if (!answerEl.textContent) shell.classList.remove("open"); } else cmd("close", {}); }
+});
+$("bar").addEventListener("mousedown", e => { if (e.button === 0 && !e.target.closest(".mic")) cmd("drag", {}); });
+addEventListener("load", () => { nova.set("idle"); setTimeout(() => nova.show(), 30); setTimeout(queueReport, 80); });
+
+// Preview without NOVA:  overlay.html?demo=listening|thinking|speaking|answer|long|greet|error
+const demo = new URLSearchParams(location.search).get("demo");
+if (new URLSearchParams(location.search).get("still")) document.documentElement.classList.add("still");
+if (demo) addEventListener("load", () => {
+  const Q = "what is the capital of France";
+  if (demo === "answer") { nova.set("listening"); nova.turn("you", Q); nova.set("speaking"); nova.turn("nova", "The capital of France is Paris."); }
+  else if (demo === "long") { nova.set("listening"); nova.turn("you", "which apps are open and how full is my disk"); nova.set("speaking");
+    nova.turn("nova", "You have Visual Studio Code, Google Chrome and Teams open, and you are in Visual Studio Code. Your main disk is 48 percent full with about 130 gigabytes free, so there is nothing to worry about. The biggest folder in Documents is LWM Mobile at 11 gigabytes if you ever want to free some space."); }
+  else if (demo === "greet") { nova.set("listening"); nova.turn("nova", "Good evening. How can I help you today?"); nova.set("speaking"); }
+  else if (demo === "thinking") { nova.set("listening"); nova.turn("you", "open Teams and message Tarun"); nova.set("thinking"); }
+  else if (demo === "error") { nova.set("listening"); nova.turn("you", "open flibbertigibbet"); nova.set("error"); nova.turn("err", "I couldn’t find an app called flibbertigibbet"); }
+  else nova.set(demo);
+});
+</script></body></html>

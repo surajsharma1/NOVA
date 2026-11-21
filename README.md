@@ -14,6 +14,46 @@ Native PySide6 window hosting a Next.js UI (static export, served from local fil
 A second launch just raises the running window. Closing the window hides NOVA to the tray
 (tray menu: Open / Quit). If no system tray exists, closing quits.
 
+## Hey Nova (voice assistant)
+
+NOVA listens for **"Hey Nova"** while it runs (local speech-to-text, nothing is uploaded). A small floating window appears like
+Siri, answers, and disappears. Say **"Hey Nova, open Nova"** to bring the main window up, or "open Firefox", "volume 30",
+"lock the screen", "shut down" (asks to confirm)… Switch listening off/on in the tray menu, or start with `--no-assistant`.
+Make it available without doing anything: `.venv/bin/python -m assistant --autostart on` (NOVA then starts in the tray at login).
+**Talking over her.** If something starts over Nova while she is speaking she freezes instantly (no echo), checks what was said, and only if you said her name
+("Nova stop", "Hey Nova …") does she stop for good; any other conversation or noise and she carries on from the same word. The mic button and Esc stop her at
+once. After being cut off, a bare "stop" means "stop talking", not "pause the music".
+
+**Search, music, tabs and typing.** "Search for X" shows the results in a browser tab inside the floating conversation window (it grows to fit; close it with ✕).
+Apps and sites ("open Spotify", "go to github.com", "open a new tab") open in Chrome. "Play X" (or "play X on YouTube Music") opens the top result on Spotify or
+YouTube Music in Chrome. "Search for X and open the first result" opens the top link. "Type hello in Kate", "open Konsole and type ls and press Enter",
+"press control T" type and press keys in any app, using the one-time keyboard permission (`python -m assistant --grant-keyboard`). Administrator rights for system
+jobs ("run zypper refresh as administrator") go through the system's own password window; "…in Konsole" shows the command in a Konsole window.
+
+**What asks first.** Your own instructions run at once. Shutdown, restart, sleep, hibernate and log out always ask for a spoken yes. If the AI has just read a web
+page or file and then wants to change something on its own, it asks first too, so a page can never make Nova run a command.
+
+**Working with your computer.** Quick rules answer the common things instantly and offline: "what apps are open", "switch to Chrome", "how much disk space
+do I have", "what's using my CPU", "run the command uptime". Anything more open-ended goes to the AI agent, which chains tools (open windows, disk and
+folder sizes, find files, top processes, open apps/files, volume, media…) and answers in a sentence or two. The agent can never change anything by
+itself: running a command, moving a file to the Trash or clearing caches is read back to you and only happens after a spoken "yes". Commands run
+without a shell and never with sudo; keys, passwords and NOVA's own data are off-limits (the same protections as the Storage page).
+
+**Greetings.** Any greeting with her name wakes her — "Hey Nova", "Hello Nova", "Hi Nova", "Good morning Nova", "Namaste Nova"… — and the chat opens with a
+greeting for the time of day and an offer to help ("Good evening. How can I help you today?"), spoken and shown, then she listens. "Good night Nova" says goodbye.
+
+**Messaging.** "Hey Nova, open Teams and message Tarun" (or "message Tarun saying I'll be late"): Nova finds Tarun in
+`~/.local/share/nova/contacts.txt` (create it with `python -m assistant --contacts`; one person per line, `Tarun = tarun@yourcompany.com`), asks what to
+say, reads it back and waits for a spoken **yes**. Then it opens the Teams chat with the text already in the box and, only if Teams is verified to be the
+front window, presses Enter. For that last step run `python -m assistant --grant-keyboard` once (the desktop asks permission; Nova can only ever press Enter).
+Without that permission, or if anything is in doubt, the chat is left open with the message ready and Nova tells you to press Enter.
+The window is a slim gradient bar at the top-right like Siri (orb · what you said · mic) that grows into one box for the answer and shows only the current exchange; press `/` while it has focus to reveal a typing box.
+Stand-alone testing: `./start-assistant.sh` (see `python -m assistant --help`).
+Speech recognition and Nova's voice are both local. `small.en` listens all the time and decides whether you spoke to Nova (it found "Hey Nova" in
+24 of 24 test clips; `base.en` missed 2). `medium.en` is preloaded in the background and transcribes the request whenever `small.en` was unsure (set
+`NOVA_STT_ALWAYS_REFINE=1` to always use it, trading speed for accuracy). Piper speaks the answers with the high-quality voice. To teach Nova names she has never heard (people,
+projects) put them one per line in `~/.local/share/nova/vocabulary.txt`. Swap models with `NOVA_STT_MODEL` / `NOVA_STT_FAST_MODEL`. Everything Nova hears and does is logged to `~/.local/share/nova/assistant.log`.
+
 ## Modules
 
 - **Home** — pinned projects, quick-run workflows, Docker summary, latest notes, New note / Start meeting.
@@ -29,6 +69,11 @@ A second launch just raises the running window. Closing the window hides NOVA to
   Steps: open a website / folder, start one of your projects, wait N seconds, wait until your app is ready (port),
   create a note, run a program (advanced). "Advanced: edit as code" is still available. Steps are validated before
   anything runs.
+- **Web Apps** — any website as an app inside NOVA: Gmail, Outlook, YouTube, Instagram and a Browser tab are there from the start; add your own with its
+  address. Each app keeps its own saved login in a private session (`~/.local/share/nova/webapps/<id>`, owner-only); an app can only browse its own site (and
+  its sign-in sites), links to other sites open in your normal browser, and camera/microphone/location are always refused. Removing an app deletes its saved
+  login. Locking NOVA hides every tab. Google may refuse to sign in inside an embedded browser; if so use *Open in browser*. Voice: "open YouTube", "open Gmail
+  in NOVA", "add a web app called Notion with notion.so", "write an email to Tarun saying …" (opens a filled-in Gmail/Outlook draft for you to review and send).
 - **Meeting** — start/pause/resume/stop timer, timestamped notes, saved sessions. Audio recording is a
   marked stub (`core/meeting.py`, `AudioRecorder`).
 - **Screen recording** (Meeting page) — KDE's picker lets you choose a whole screen or one window; audio: none / mic /

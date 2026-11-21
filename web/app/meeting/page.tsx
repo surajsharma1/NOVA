@@ -47,7 +47,7 @@ export default function MeetingPage() {
   const loadPast = useCallback(() => api<MeetingSession[]>("meeting.sessions").then(setPast).catch(toast), [toast]);
   const loadNotes = useCallback((id: number | null) => {
     if (id === null) return setNotes([]);
-    api<MeetingSession>("meeting.session", { id }).then((s) => setNotes([...(s.notes ?? [])].reverse())).catch(toast);
+    api<MeetingSession>("meeting.session", { id }).then((s) => setNotes((s.notes ?? []).toReversed())).catch(toast);
   }, [toast]);
 
   useEffect(() => {

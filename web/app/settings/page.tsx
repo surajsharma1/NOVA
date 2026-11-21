@@ -12,6 +12,7 @@ import { VaultSettings } from "@/components/VaultSettings";
 import { MusicFolders } from "@/components/music/MusicFolders";
 import { BluetoothControl } from "@/components/music/BluetoothControl";
 import { AnswerSettings } from "@/components/AnswerSettings";
+import { MicrophoneSetting } from "@/components/MicrophoneSetting";
 import { RecordingsFolder } from "@/components/RecordingsFolder";
 
 export default function SettingsPage() {
@@ -65,6 +66,7 @@ export default function SettingsPage() {
           </label>
           <p className="mt-2 text-[12px] text-muted">KDE only. Marks NOVA’s windows “excluded from capture” and keeps the floating pill on top. Works for portal-based sharing (browsers, Zoom, Teams, OBS). If it ever fails, right-click a window’s title bar → More Actions → Exclude from Capture.</p>
         </section>
+        <MicrophoneSetting />
         <AnswerSettings />
         <RecordingsFolder settings={s} onChange={setS} />
         <VaultSettings />

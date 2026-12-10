@@ -6,7 +6,6 @@ import { FolderPicker } from "./FolderPicker";
 import { Icon } from "./VaultIcons";
 import { VaultPreviewPane } from "./VaultPreviewPane";
 import { fmtDate, fmtSize, joinPath } from "./vaultUtils";
-import { PANE } from "./GlassScene";
 
 type SortKey = "name" | "size" | "mtime";
 type Note = { tone: "ok" | "err"; text: string };
@@ -198,7 +197,7 @@ export function VaultBrowser({ vault }: { vault: VaultStatus }) {
       )}
 
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
-        <div {...PANE} className="flex min-h-0 flex-col overflow-hidden rounded-[26px] border border-white/25 bg-white/[0.025] shadow-[0_8px_30px_rgba(0,0,0,.28)] backdrop-blur-[2px]">
+        <div className="flex min-h-0 flex-col overflow-hidden rounded-[26px] border border-white/20 bg-black/40 shadow-[0_8px_30px_rgba(0,0,0,.35)] backdrop-blur-xl">
           <div className="grid grid-cols-[minmax(0,1fr)_84px_84px] gap-2 border-b border-[#e9e2d0]/10 px-4 py-2 text-[11.5px] font-bold uppercase tracking-[0.14em] text-[#a39c88]">
             {sortBtn("name", "Name", "text-left")}{sortBtn("size", "Size", "text-right")}{sortBtn("mtime", "Modified", "text-right")}
           </div>
@@ -235,7 +234,7 @@ export function VaultBrowser({ vault }: { vault: VaultStatus }) {
             <span>↑↓ move · Enter open · F2 rename · Del delete</span>
           </div>
         </div>
-        <div {...PANE} className="min-h-0 overflow-hidden rounded-[26px] p-4 border border-white/25 bg-white/[0.025] shadow-[0_8px_30px_rgba(0,0,0,.28)] backdrop-blur-[2px]">
+        <div className="min-h-0 overflow-hidden rounded-[26px] p-4 border border-white/20 bg-black/40 shadow-[0_8px_30px_rgba(0,0,0,.35)] backdrop-blur-xl">
           <VaultPreviewPane items={chosen} preview={prev} kind={vault.kind} onOpen={openItem} />
         </div>
       </div>

@@ -76,7 +76,7 @@ rather than being answered from a bad guess. If the request is still unintelligi
 stays quiet instead of looping); she never answers a question she invented. Commands she already understands by rule ("open Chrome", "sleep", "volume 30") skip all of this.
 
 **Messaging.** "Hey Nova, open Teams and message Tarun" (or "message Tarun saying I'll be late"): Nova finds Tarun in
-`~/.local/share/nova/contacts.txt` (create it with `python -m assistant --contacts`; one person per line, `Tarun = tarun@yourcompany.com`), asks what to
+`~/.local/share/nova/contacts.txt` (create it with `python -m assistant --contacts`; one person per line, `Priya = priya@yourcompany.com`), asks what to
 say, reads it back and waits for a spoken **yes**. Then it opens the Teams chat with the text already in the box and, only if Teams is verified to be the
 front window, presses Enter. For that last step run `python -m assistant --grant-keyboard` once (the desktop asks permission; Nova can only ever press Enter).
 Without that permission, or if anything is in doubt, the chat is left open with the message ready and Nova tells you to press Enter.

@@ -75,6 +75,7 @@ function novaPoll(id: number): NovaPoll {
   if (elapsed < finishAt(job)) return { status: "running", steps: stepsAt(job, elapsed) };
   const steps = stepsAt(job, finishAt(job)).filter((s) => s.kind !== "think" || job.reply.calls.length > 0);
   const draft = job.reply.ok ? job.reply.draft ?? null : null;
+  if (!job.saved && job.reply.web && typeof window !== "undefined") window.dispatchEvent(new CustomEvent("nova-web-search", { detail: { query: job.reply.web } }));
   if (!job.saved) { novaJobs.set(Number(id), { ...job, saved: true }); record({ role: "assistant", text: job.reply.say, ok: job.reply.ok, at: stamp(), steps, draft }); }
   return { status: "done", ok: job.reply.ok, say: job.reply.say, confirm: Boolean(draft), steps, draft };
 }

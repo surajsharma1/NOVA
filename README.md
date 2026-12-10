@@ -21,6 +21,19 @@ Secret Service / KWallet keyring for API keys, and optionally Docker. It never r
 **Before you make a fork public:** this repo ships no keys. Your own OAuth client id/secret, API keys and the database stay on your machine
 (keyring, `~/.local/share/nova/`). Do not commit `.env` files or `models/`.
 
+## Running NOVA on any laptop (no big local model needed)
+
+NOVA has two interchangeable "brains". You only need one, and the app is fully usable with either:
+
+| Setup | Needs | Good for |
+|---|---|---|
+| **Cloud brain** (recommended) | A free API key from Groq, Gemini, OpenRouter, Cerebras or Mistral, pasted once in Assistant → Setup | Any laptop, even 4 GB RAM and no GPU. Only the *text* of a question is sent, never your files. |
+| **Local brain** (optional) | 8 GB+ RAM, 4+ CPU cores and the small tool-calling model in `models/nova-functiongemma-v5-ct2` (~270 MB) | Everyday commands on your own machine, offline. Open-ended questions still use a provider. |
+| **Fully offline** | [Ollama](https://ollama.com) on your laptop; in Setup pick "Custom / local (OpenAI-compatible)" with `http://localhost:11434/v1` | No cloud at all. Choose a model your laptop can run. |
+
+The model files are not in this repository (they are large). A fresh clone has none of them, and that is fine: NOVA detects that and uses the cloud brain.
+Run **`./start.sh --check`** and it looks at your CPU and memory (it changes nothing and sends nothing) and tells you which setup to use and where to get a free key.
+
 ## Run
 
     ./start.sh            # first run creates .venv, installs deps and builds the UI (needs node + pnpm/npm once)

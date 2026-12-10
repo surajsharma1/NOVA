@@ -3,6 +3,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { api } from "@/lib/bridge";
 import { IS_WEB } from "./webMode";
 import { WebGuide } from "./WebGuide";
+import { FloatWindow } from "./FloatWindow";
+import { BrowserWindow } from "./FakeBrowser";
 
 /* The web demo's version of NOVA's two floating desktop tabs: the always-on-top assistant window and the meeting-recorder pill, plus
    "another space": a pretend Linux desktop that shows them floating over other apps. All glass panes use the app-wide `glass` class. */
@@ -27,8 +29,16 @@ export function FloatProvider({ children }: { children: ReactNode }) {
 
 function FloatLayer() {
   const { assistant, recorder, space, guide, toggle } = useFloat();
+  const [search, setSearch] = useState<{ q: string; n: number } | null>(null);
+  /* The assistant (floating or on its page) announces a web search; the demo answers with a pretend browser window. */
+  useEffect(() => {
+    const on = (e: Event) => setSearch((c) => ({ q: String((e as CustomEvent<{ query: string }>).detail.query), n: (c?.n ?? 0) + 1 }));
+    addEventListener("nova-web-search", on);
+    return () => removeEventListener("nova-web-search", on);
+  }, []);
   return (
     <>
+      {search && <BrowserWindow key={search.n} query={search.q} onClose={() => setSearch(null)} />}
       {guide && <WebGuide onClose={() => toggle("guide")} />}
       {space && <Space onBack={() => toggle("space")} />}
       {assistant && <NovaOverlay onClose={() => toggle("assistant")} />}
@@ -37,23 +47,6 @@ function FloatLayer() {
   );
 }
 
-/** A glass window that floats above everything and can be dragged by its title bar. */
-function FloatWindow({ title, x, y, w, onClose, children }: { title: string; x: number; y: number; w: number; onClose: () => void; children: ReactNode }) {
-  const [pos, setPos] = useState({ x, y });
-  const drag = useRef<{ dx: number; dy: number } | null>(null);
-  const down = (e: React.PointerEvent) => { drag.current = { dx: e.clientX - pos.x, dy: e.clientY - pos.y }; (e.target as HTMLElement).setPointerCapture(e.pointerId); };
-  const move = (e: React.PointerEvent) => { const d = drag.current; if (d) setPos({ x: Math.max(0, Math.min(innerWidth - 80, e.clientX - d.dx)), y: Math.max(0, Math.min(innerHeight - 60, e.clientY - d.dy)) }); };
-  return (
-    <section className="glass fixed z-[70] overflow-hidden rounded-[22px] shadow-[0_24px_60px_rgba(0,0,0,.55)]" style={{ left: pos.x, top: pos.y, width: Math.min(w, innerWidth - 16) }} aria-label={title}>
-      <header onPointerDown={down} onPointerMove={move} onPointerUp={() => { drag.current = null; }} className="flex cursor-grab touch-none items-center gap-2 border-b border-white/10 px-4 py-2.5 active:cursor-grabbing">
-        <span className="h-2 w-2 rounded-full bg-accent shadow-[0_0_8px_#7c5cff]" />
-        <h2 className="flex-1 text-[13px] font-semibold tracking-wide">{title}</h2>
-        <button aria-label={`Close ${title}`} onClick={onClose} className="grid h-6 w-6 cursor-pointer place-items-center rounded-full text-white/70 hover:bg-white/15">✕</button>
-      </header>
-      {children}
-    </section>
-  );
-}
 
 const OVERLAY_W = 460;
 type NovaPage = { set: (s: string, label?: string) => void; turn: (role: string, text: string) => void };

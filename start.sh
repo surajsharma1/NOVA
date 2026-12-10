@@ -3,8 +3,13 @@
 #   ./start.sh          run the app
 #   ./start.sh --dev    run with Next.js hot-reload (needs node + pnpm/npm)
 #   ./start.sh --no-login   skip the lock screen for this launch only (for demos; nothing is saved)
+#   ./start.sh --check      look at this computer and say which AI setup suits it (changes nothing)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
+
+if [ "${1:-}" = "--check" ]; then
+    exec "$(command -v python3)" tools/doctor.py
+fi
 
 ARGS=()
 for a in "$@"; do
@@ -40,6 +45,11 @@ fi
 if [ ! -f "${XDG_DATA_HOME:-$HOME/.local/share}/nova/models/voice/en_US-lessac-medium.onnx" ]; then
     echo "[nova] downloading Nova's voice (~63 MB, once)..."
     .venv/bin/python tools/fetch_voice_model.py >/dev/null 2>&1 || echo "[nova] note: could not fetch the voice; answers will be text only"
+fi
+
+# The small on-device model is optional: without models/nova-functiongemma-v5-ct2 NOVA uses the AI provider from Assistant → Setup.
+if [ ! -f "${NOVA_GEMMA_DIR:-models/nova-functiongemma-v5-ct2}/model.bin" ]; then
+    echo "[nova] note: no on-device model installed; NOVA will use the AI provider you set up in Assistant -> Setup (free keys: run ./start.sh --check)"
 fi
 
 # Turn the AI on: questions go to the provider set up in Assistant → Setup (only the TEXT of what you said is sent). Use NOVA_LOCAL_ONLY=1 for web-search-only.

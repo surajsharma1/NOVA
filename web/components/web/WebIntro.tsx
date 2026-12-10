@@ -12,10 +12,12 @@ type Card = { icon: string; title: string; text: string };
 type Section = { id: string; heading: string; lead?: string; cards: Card[] };
 
 const SECTIONS: Section[] = [
-  { id: "what", heading: "What NOVA is", lead: "A private AI assistant that lives on your computer, not in someone's cloud.", cards: [
-    { icon: "✦", title: "One assistant, every tool", text: "Ask in plain words, or just say “Hey Nova”. It writes notes, runs workflows, reads your calendar and drafts replies, and asks before it sends, deletes or stops anything." },
-    { icon: "🔒", title: "Local first", text: "Notes, meetings, projects and settings stay on your machine. Only the questions you choose to send go to the AI provider you picked." },
-    { icon: "🧩", title: "Everyday apps, one window", text: "Mail, calendar, tasks, files, contacts, docs, meetings with live notes, music, Docker, storage and web apps." },
+  { id: "what", heading: "What NOVA is", lead: "A private AI assistant for developers and engineers that lives on your Linux computer, not in someone's cloud.", cards: [
+    { icon: "✦", title: "An assistant that does the work", text: "Ask in plain words or say “Hey Nova”. It searches the web, opens apps, takes notes, runs workflows and talks back, and asks before it sends, deletes or stops anything." },
+    { icon: "✉", title: "Email without the busywork", text: "It reads and summarises your inbox, writes accurate replies to the right person in your tone, and sends them only after you confirm. Build automations around it too." },
+    { icon: "🛠", title: "Built around a developer's day", text: "Docker containers and logs, project launchers, meetings with live notes, calendar, tasks, files and docs, all in one window." },
+    { icon: "🔒", title: "Local first", text: "Notes, meetings, projects and settings stay on your machine. Only the text of a question you ask goes to the AI provider you picked." },
+    { icon: "💻", title: "Runs on any laptop", text: "No GPU or large local model needed: use a free cloud key, or a local one through Ollama. ./start.sh --check recommends the right setup for your machine." },
   ] },
   { id: "linux", heading: "Why NOVA is best on Linux", lead: "It uses the parts of Linux that other desktops keep closed.", cards: [
     { icon: "🎛", title: "Talks to any player", text: "Music control uses the open MPRIS standard over D-Bus, so Spotify, VLC, Elisa and browsers all just work together." },
@@ -26,9 +28,9 @@ const SECTIONS: Section[] = [
     { icon: "🆓", title: "Open and hackable", text: "Plain Python, Qt and web code you can read, change and run on any distro. No account, no telemetry." },
   ] },
   { id: "try", heading: "What to try in this demo", cards: [
-    { icon: "1", title: "Ask the assistant", text: "Open Assistant and type “make a note: buy milk”, then look in Notes." },
+    { icon: "1", title: "Ask the assistant", text: "Open Assistant and type “make a note: buy milk”, then “what is the capital of France” to see a web search open." },
     { icon: "2", title: "Run a workflow", text: "Workflows → Prepare for a meeting → Run now, and watch each step happen." },
-    { icon: "3", title: "See the floating tabs", text: "Press “Another space” in the top bar to see the assistant and recorder floating over a desktop." },
+    { icon: "3", title: "See the floating tabs", text: "Press ▶ Guide in the top bar and follow it to the floating tabs, the web search and the demo vault." },
   ] },
 ];
 

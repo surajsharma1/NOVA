@@ -1,27 +1,28 @@
 // The demo's scripted "brain" for the Nova chat: keyword intents answered about NOVA itself, plus real actions on the notes/workflows stores.
 import type { NovaDraft } from "@/lib/types";
 import { appendToNote, createNote, findNote, listNotes } from "./notes";
+import { webSearch } from "../../searchData";
 import { findWorkflow, listWorkflows, runningNow, startRun } from "./workflows";
 
 export type ToolCall = { name: string; label: string; args: Record<string, string>; text: string };
-export type Reply = { calls: ToolCall[]; say: string; ok: boolean; draft?: NovaDraft };
+export type Reply = { calls: ToolCall[]; say: string; ok: boolean; draft?: NovaDraft; web?: string };
 
 const has = (t: string, re: RegExp) => re.test(t);
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const bullet = (items: string[]) => items.map((i) => `• ${i}`).join("\n");
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-const ABOUT = "I'm Nova, the assistant built into NOVA: a local, private desktop app that brings your notes, meetings, mail, calendar, Docker, music and automations into one place. You can talk to me (say “Hey Nova”) or type, and I can actually do things, not just answer.";
-const FEATURES = `Here's what NOVA does:\n${bullet([
-  "Notes: markdown notes with pinning, live preview and your own fonts",
-  "Meetings: record, take live notes and get a live transcript with answers while you're on a call",
-  "Mail and Calendar: read, search and draft replies in Gmail, see your agenda and tasks",
-  "Docker: containers, logs, stats and restarts without opening a terminal",
-  "Music: a built-in player with a visualiser, plus control of your music apps",
-  "Workflows: one-click automations (start a project, open sites, create notes, run commands)",
+const ABOUT = "I'm Nova, the assistant inside NOVA: a private Linux desktop app made for developers and engineers. I take the busy work out of your day: I search the web, read and answer your email, take notes, run automations, manage Docker and your projects, and talk with you by voice. Say “Hey Nova” or type, and I actually do the task instead of only describing it.";
+const FEATURES = `Here's what I can do for you:\n${bullet([
+  "Web: search the web, open the results and read the answer aloud",
+  "Mail: read and summarise Gmail, write accurate replies to the right person, and send only after you say yes",
+  "Automations: build one-click workflows (start a project, open sites, create notes, run commands) and trigger them by voice",
+  "Dev day: Docker containers and logs, project launchers, meetings with live notes, and a calendar and task list",
+  "Notes and files: markdown notes, a Drive-style file browser, and an encrypted vault",
   "Voice: the wake word “Hey Nova”, spoken answers and dictation",
-  "Vault: an encrypted folder for sensitive files",
-])}\nEverything runs on your computer.`;
+  "Music: a built-in player plus control of your music apps",
+])}\nEverything runs on your Linux computer, and anything that sends, deletes or stops something asks first.`;
+const BRAIN = "NOVA does not need a big model on your laptop. For understanding you, use a free cloud key (Groq, Gemini, OpenRouter and others, set up once in Assistant → Setup), or point it at a local one through Ollama. Only the text of a question is sent, never your files. On the desktop, run ./start.sh --check and NOVA tells you which setup suits your machine.";
 
 function noteTitle(raw: string): string {
   const m = raw.match(/\bnotes?\b\s*(?:called|named|titled|about|on|for|:|-)?\s*[“"']?(.*?)[”"']?\s*$/i);
@@ -81,11 +82,19 @@ function emailDraft(text: string): Reply {
     say: "I've written a draft. Check it below, edit anything you like, then say yes to send it, or save it as a draft." };
 }
 
+function webSearchReply(text: string): Reply {
+  const query = text.replace(/^(please\s+)?(search( the web)?( for)?|google|look up|lookup|find online)\s+/i, "").replace(/[?.!]+$/, "").trim() || text;
+  const answer = webSearch(query).answer;
+  return { ok: true, web: query, calls: [{ name: "web_search", label: "Search the web", args: { query: clip(query, 60) }, text: "Results opened" }],
+    say: answer ? `${answer.heading}. I opened the search results in a browser window so you can check the sources.` : `I searched the web for “${clip(query, 50)}” and opened the results in a browser window. On the desktop I can also read the best answer aloud.` };
+}
+
 const SIMPLE: { re: RegExp; calls?: ToolCall[]; say: string }[] = [
   { re: /^(hi|hello|hey|yo|good (morning|afternoon|evening))\b/i, say: "Hi Suraj! What can I do for you? I can take notes, run your workflows, check mail or your calendar, or tell you what NOVA can do." },
   { re: /\b(thanks|thank you|cheers)\b/i, say: "Anytime." },
   { re: /\b(who|what)\b.*\b(are you|is nova|is this)\b|\babout nova\b|\bwhat does nova\b|\bintroduce\b/i, say: ABOUT },
   { re: /\b(features?|what can you do|capabilit|help|what.*(do|can) (you|nova))\b/i, say: FEATURES },
+  { re: /\b(local (model|llm)|llm|run (it |nova )?on my (pc|laptop|computer)|gpu|which model|ollama|api key|free key)\b/i, say: BRAIN },
   { re: /wake ?word|hey nova|voice|speak|listen|say.*nova/i, say: "Say “Hey Nova” and I start listening, then I answer out loud. A small on-device model spots the wake word, so nothing is streamed anywhere until you've woken me. You can lock it to your own voice in Settings so a podcast doesn't trigger me." },
   { re: /privat|local|offline|data|cloud|secure|safe|trust/i, say: "NOVA is local-first. Your notes, meetings and recordings live on your computer, speech detection runs on-device, and only the text of a question goes to your chosen AI provider when you ask. There are no accounts, no ads and no telemetry." },
   { re: /vault|encrypt|password|secret/i, say: "The Vault is an encrypted folder inside NOVA. You unlock it with a passphrase, it mounts like a normal folder, and it locks again when you're done or the app is idle. Files inside never leave your machine." },
@@ -120,7 +129,8 @@ export function respond(raw: string): Reply {
     return { ok: true, calls: [{ name: start ? "start_project" : "list_projects", label: start ? "Start project" : "List projects", args: start ? { project: "NOVA" } : {}, text: start ? "Editor and terminals opened" : "NOVA, Portfolio, Acme dashboard" }],
       say: start ? "Starting your NOVA project: editor, terminals and the dev server. On the desktop app this opens everything in one go." : "Your projects: NOVA, Portfolio and Acme dashboard. Say “start my NOVA project” to open one." };
   }
+  if (has(text, /^(search|google|look up|lookup|find online|search the web for|search for)\b/i) || (has(text, /^(what|who|where|when|why|how)\b/i) && !has(text, /\bnova\b|\b(you|your)\b/i) && !SIMPLE.some((x) => x.re.test(text)))) return webSearchReply(text);
   const hit = SIMPLE.find((s) => s.re.test(text));
   if (hit) return { ok: true, calls: hit.calls ?? [], say: hit.say };
-  return { ok: true, calls: [], say: `I'm not sure about “${clip(text, 50)}” yet. I can create and find notes, run your workflows, check mail, calendar and Docker, and tell you about NOVA. Try “create a note called Ideas” or “what can you do?”` };
+  return webSearchReply(text);
 }

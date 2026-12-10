@@ -260,7 +260,7 @@ def test_a_remembered_permission_is_offered_back_to_the_portal(tmp_path, monkeyp
     kb, fake, sent = portal(tmp_path, [(0, {"session_handle": ("s", "/s")}), (0, {}), (0, {})], monkeypatch)
     kb.press_return(pause=lambda s: None)
     select = [b for m, b in sent if m == "SelectDevices"][0][1]
-    assert select["restore_token"] == ("s", "TOKEN-1") and select["types"] == ("u", 1) and select["persist_mode"] == ("u", 2)
+    assert select["restore_token"] == ("s", "TOKEN-1") and select["types"] == ("u", 3) and select["persist_mode"] == ("u", 2)
 
 
 def test_declining_the_permission_dialog_presses_nothing(tmp_path, monkeypatch):

@@ -30,7 +30,7 @@ export function Palette() {
     { label: "Keyboard shortcuts", run: () => setMode("help") },
   ], [router, notify]);
   const shown = commands.filter((c) => c.label.toLowerCase().includes(q.toLowerCase()));
-  useEffect(() => setIdx(0), [q]);
+  useEffect(() => { setIdx(0); }, [q]);
 
   const go = async (i: number) => {
     const c = shown[i];

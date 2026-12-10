@@ -53,13 +53,77 @@ def search_url(query: str, env=os.environ) -> str:
 class Actions:
     def __init__(self, index: AppIndex, run=subprocess.run, popen=subprocess.Popen, which=shutil.which, clock=time.localtime,
                  proc_root: Path = Path("/proc"), power_root: Path = Path("/sys/class/power_supply"),
-                 show_nova=None, hide_nova=None, contacts=None, messenger=None, webapps=None, webapp_host=None, show_panel=None):
+                 show_nova=None, hide_nova=None, contacts=None, messenger=None, webapps=None, webapp_host=None, show_panel=None, office=None, memory=None, reminders=None, now=None, screen=None):
+        self._screen = screen
+        self._office, self._memory, self._reminders, self._now = office, memory, reminders, now
         self._index, self._run, self._popen, self._which = index, run, popen, which
         self._clock, self._proc, self._power = clock, proc_root, power_root
         self._contacts, self._messenger = contacts, messenger
         self._show_panel = show_panel            # shows a page inside the floating conversation window (None when stand-alone)
         self._webapps, self._webapp_host = webapps, webapp_host          # NOVA's Web Apps: the list, and the window that shows them (None when stand-alone)      # None = built lazily (real contacts file / real Teams)
         self._show_nova, self._hide_nova = show_nova, hide_nova    # callbacks into the NOVA window; None when running standalone
+
+    # ---- calendar, mail, tasks, notes, reminders ----
+    def _office_call(self, fn):
+        from core.mail_oauth import MailError
+        if self._office is None:
+            return _fail("Calendar and mail only work inside the NOVA app")
+        try:
+            return Result(True, fn(self._office))
+        except MailError as e:
+            return _fail(str(e))
+
+    def agenda(self, day: str) -> Result:
+        return self._office_call(lambda o: o.agenda(day))
+
+    def unread_mail(self, since: str = "") -> Result:
+        return self._office_call(lambda o: o.unread(since))
+
+    def list_tasks(self) -> Result:
+        return self._office_call(lambda o: o.tasks())
+
+    def add_task(self, title: str) -> Result:
+        return self._office_call(lambda o: o.add_task(title))
+
+    def remember(self, text: str) -> Result:
+        if self._memory is None:
+            return _fail("Notes only work inside the NOVA app")
+        self._memory.remember(text)
+        return Result(True, "Okay, I'll remember that")
+
+    def recall(self, query: str) -> Result:
+        if self._memory is None:
+            return _fail("Notes only work inside the NOVA app")
+        hits = self._memory.recall(query)
+        if not hits:
+            return Result(True, "I couldn't find a note about that")
+        top = hits[0]
+        return Result(True, f"From your note {top['title'].removeprefix('Voice note: ')}: {top['body'][:240]}" if top["body"] and top["body"] != top["title"].removeprefix("Voice note: ") else top["body"][:240] or top["title"])
+
+    def remind(self, text: str) -> Result:
+        from datetime import datetime, timezone
+        from assistant.reminders import parse_reminder
+        if self._reminders is None:
+            return _fail("Reminders only work inside the NOVA app")
+        now = (self._now or (lambda: datetime.now(timezone.utc)))()
+        parsed = parse_reminder(text, now)
+        if parsed is None:
+            return _fail("Tell me when and what, like: remind me in ten minutes to call mom")
+        due, what = parsed
+        self._reminders.add(due, what)
+        local = due.astimezone()
+        when = local.strftime("%I:%M %p").lstrip("0")
+        return Result(True, f"Okay, I'll remind you to {what} at {when}")
+
+    def where_is(self, target: str) -> Result:
+        return self._screen.where_is(target) if self._screen is not None else _fail("The screen guide only works inside the NOVA app")
+
+    def read_screen(self) -> Result:
+        return self._screen.read_screen() if self._screen is not None else _fail("The screen guide only works inside the NOVA app")
+
+    def due_reminders(self) -> list:
+        from datetime import datetime, timezone
+        return self._reminders.due((self._now or (lambda: datetime.now(timezone.utc)))()) if self._reminders is not None else []
 
     # ---- helpers ----
     def _exec(self, *argv) -> subprocess.CompletedProcess | None:
@@ -358,11 +422,34 @@ class Actions:
         ok = self._ok("nmcli", "radio", "wifi", "on" if on else "off")
         return Result(ok, f"Wi-Fi {'on' if on else 'off'}" if ok else "I couldn't change Wi-Fi")
 
-    def screenshot(self) -> Result:
+    def screenshot(self, mode: str = "full") -> Result:
+        """Save a screenshot in ~/Pictures/Screenshots. mode: full, region (you drag a box), window (the active window) or screen (the monitor under the pointer)."""
+        flags = {"full": "--fullscreen", "region": "--region", "window": "--activewindow", "screen": "--current"}
+        flag = flags.get(mode)
+        if flag is None:
+            return _fail(f"I can't take a {mode} screenshot")
         SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
         path = SCREENSHOT_DIR / time.strftime("NOVA %Y-%m-%d %H.%M.%S.png", self._clock())
-        ok = self._ok("spectacle", "--background", "--nonotify", "--fullscreen", "--output", str(path))
-        return Result(ok, "Screenshot saved" if ok else "I couldn't take a screenshot")
+        ok = self._ok("spectacle", "--background", "--nonotify", flag, "--output", str(path))
+        if not ok:
+            return _fail("I couldn't take a screenshot")
+        return Result(True, "Screenshot saved in your Pictures Screenshots folder" if mode == "full" else f"{mode.title()} screenshot saved")
+
+    def latest_screenshot(self):
+        shots = [f for f in SCREENSHOT_DIR.glob("*") if f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")] if SCREENSHOT_DIR.is_dir() else []
+        return max(shots, key=lambda f: f.stat().st_mtime, default=None)
+
+    def open_screenshot(self, which: str = "last") -> Result:
+        """Open the newest screenshot in the default image viewer, or (which="folder") the screenshots folder."""
+        if which == "folder":
+            SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+            ok = self._detach("xdg-open", str(SCREENSHOT_DIR))
+            return Result(ok, "Opening your screenshots folder" if ok else "I couldn't open the screenshots folder")
+        shot = self.latest_screenshot()
+        if shot is None:
+            return _fail("You don't have any screenshots yet")
+        ok = self._detach("xdg-open", str(shot))
+        return Result(ok, "Opening your latest screenshot" if ok else "I couldn't open the screenshot")
 
     # ---- information ----
     def time(self) -> Result: return Result(True, "It's " + time.strftime("%-I:%M %p", self._clock()))

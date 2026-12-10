@@ -56,7 +56,7 @@ export default function StoragePage() {
     } catch (e) { toast(e); }
   }, [job, toast, loadDisks]);
   useInterval(poll, job?.status === "running" ? 500 : null);
-  useEffect(() => logEnd.current?.scrollIntoView({ block: "end" }), [job?.log.length]);
+  useEffect(() => { logEnd.current?.scrollIntoView({ block: "end" }); }, [job?.log.length]);
 
   const start = async (kind: "scan" | "clean", actions: string[] = [], dry = false, deep = false) => {
     try {
@@ -89,7 +89,7 @@ export default function StoragePage() {
 
   return (
     <Page title="Storage" actions={<Button disabled={running} onClick={() => start("scan")}>Scan</Button>}>
-      <div className="grid max-w-4xl gap-4">
+      <div className="grid gap-4">
         <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-4">
           {disks.map((d) => (
             <section key={d.mount} className="glass rounded-card p-5">

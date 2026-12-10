@@ -9,16 +9,21 @@ from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QObject, QTimer, QUrl, QVariantAnimation, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
+from assistant.globalkey import EscapeGrab
 from core.kwin import ASSISTANT_TITLE
 
 UI_FILE = Path(__file__).resolve().parent / "ui" / "overlay.html"
-WIDTH, START_HEIGHT, MIN_HEIGHT, MAX_HEIGHT = 460, 82, 60, 700
-TAB_GAP, TAB_MS = 6, 260          # space between the answer box and the browser tab; how long it takes to open
-REST_HIDE_MS = 11500         # waiting for the user: leave a little after the follow-up window closes
-BUSY_HIDE_MS = 45000         # thinking/speaking: only a safety net, in case the voice thread died
+# One card that follows its content. It is BASE_WIDTH for a short answer, WIDE_WIDTH for a long one and up to TAB_WIDTH while a page is open
+# (always inside the screen). PAD is the transparent margin round the card: the page uses the same value, so the page area under the answer lines up
+# with its edges exactly, and the card's shadow fits inside it instead of being cut off by the window edge.
+BASE_WIDTH, WIDE_WIDTH, TAB_WIDTH = 460, 580, 840
+START_HEIGHT, MIN_HEIGHT, MAX_HEIGHT, MIN_TAB_HEIGHT = 82, 60, 700, 200
+PAD, SCREEN_MARGIN, TAB_MS = 12, 24, 260
+FAILED_HIDE_MS = 10000       # "Voice is off" is shown this long. (An open conversation has no timer at all: it stays until it is closed.)
+BUSY_HIDE_MS = 600000        # thinking/speaking: only a safety net for a voice thread that died silently (it reports a crash itself); never closes on a slow answer
 FADE_MS = 300
 MAX_TYPED_CHARS = 500
 KEEP_TURNS = 12
@@ -56,7 +61,7 @@ class WebPanel(QObject):
             def javaScriptConsoleMessage(self, level, message, line, source):
                 panel.handle_console(message)
 
-        self._loaded, self._pending = False, []
+        self._loaded, self._pending, self._started, self._discarded = False, [], False, False
         self.view = QWebEngineView()
         self._page = Page(self.view)
         self._page.setBackgroundColor(QColor(0, 0, 0, 0))
@@ -69,7 +74,23 @@ class WebPanel(QObject):
         s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         s.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
         self._page.loadFinished.connect(self._on_loaded)
-        self.view.load(QUrl.fromLocalFile(str(UI_FILE)))
+
+    def start(self) -> None:
+        """Load the page (first call) or bring it back after `discard()`. Nothing is loaded until the window is first needed."""
+        from PySide6.QtWebEngineCore import QWebEnginePage
+        if not self._started:
+            self._started = True
+            self.view.load(QUrl.fromLocalFile(str(UI_FILE)))
+        elif self._discarded:
+            self._discarded = False
+            self._page.setLifecycleState(QWebEnginePage.LifecycleState.Active)       # reloads it
+
+    def discard(self) -> None:
+        """The window is hidden: free the page's memory (the next `start()` loads it again, in well under a second)."""
+        from PySide6.QtWebEngineCore import QWebEnginePage
+        if self._started and not self._discarded:
+            self._discarded, self._loaded, self._pending = True, False, []
+            self._page.setLifecycleState(QWebEnginePage.LifecycleState.Discarded)
 
     def handle_console(self, message: str) -> None:
         parsed = parse_console_command(message)
@@ -83,6 +104,8 @@ class WebPanel(QObject):
             self._page.runJavaScript(js)
 
     def run(self, js: str) -> None:
+        if not self._started or self._discarded:
+            return                                           # nothing is on screen: there is nobody to tell
         self._page.runJavaScript(js) if self._loaded else self._pending.append(js)
 
 
@@ -100,18 +123,24 @@ class AssistantOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.auto_hide, self.state, self.turns = auto_hide, "loading", deque(maxlen=KEEP_TURNS)
         self._panel = panel or WebPanel(self)
+        if not auto_hide and hasattr(self._panel, "start"):
+            self._panel.start()                               # stand-alone: the window is always on screen
         if hasattr(self._panel, "view"):
             layout = QVBoxLayout(self)
             layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)                              # Qt's default 6 px would leave a gap between the card and the page under it
             layout.addWidget(self._panel.view)
         self._layout = layout if hasattr(self._panel, "view") else None
-        self._tab, self._tab_factory, self._html_h, self._tab_h = None, tab_factory, START_HEIGHT, 0
+        self._tab, self._tab_box, self._tab_factory, self._html_h, self._tab_h = None, None, tab_factory, START_HEIGHT, 0
+        self._content_w = BASE_WIDTH
         self._anim = QVariantAnimation(self)
+        self._esc = EscapeGrab(self)                          # Esc closes the island from any app while it is on screen (released again as it goes)
+        self._esc.pressed.connect(lambda: self._on_command("close", {}))
         self._anim.setDuration(TAB_MS)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._on_tab_height)
         self._anim.finished.connect(self._after_tab_animation)
-        self.setFixedSize(WIDTH, START_HEIGHT)
+        self.setFixedSize(BASE_WIDTH, START_HEIGHT)
         self._panel.command.connect(self._on_command)
         self.page_requested.connect(self.show_page)
         self._timer = QTimer(self)
@@ -130,21 +159,54 @@ class AssistantOverlay(QWidget):
             self.dismiss() if self.auto_hide else self.quit_requested.emit()
         elif name == "size":
             try:
-                self._html_h = max(MIN_HEIGHT, min(MAX_HEIGHT, int(float(params.get("h", START_HEIGHT)))))
+                self._html_h = max(MIN_HEIGHT, min(self._max_height(), int(float(params.get("h", START_HEIGHT)))))
             except ValueError:
                 return
+            try:                                              # the width the content wants; an unusable one keeps the current width
+                self._content_w = max(BASE_WIDTH, min(WIDE_WIDTH, int(float(params.get("w", self._content_w)))))
+            except ValueError:
+                pass
             self._relayout()
         elif name == "drag" and self.windowHandle():
             self.windowHandle().startSystemMove()
 
     # ---- the browser tab under the conversation ----
+    def _area(self):
+        """The part of the screen windows may use (None when there is no screen, e.g. while testing headless)."""
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        return screen.availableGeometry() if screen else None
+
+    def _max_height(self) -> int:
+        area = self._area()
+        return MAX_HEIGHT if area is None else max(MIN_HEIGHT, min(MAX_HEIGHT, area.height() - 2 * SCREEN_MARGIN))
+
+    def _tab_width(self) -> int:
+        area = self._area()
+        return TAB_WIDTH if area is None else max(BASE_WIDTH, min(TAB_WIDTH, area.width() - 2 * SCREEN_MARGIN))
+
+    def tab_target(self) -> int:
+        """How tall the page area opens: as tall as PANEL_HEIGHT, but never more than the screen leaves room for under the answer."""
+        from assistant.panel import PANEL_HEIGHT
+        area = self._area()
+        room = PANEL_HEIGHT if area is None else area.height() - self._html_h - PAD - SCREEN_MARGIN
+        return max(MIN_TAB_HEIGHT, min(PANEL_HEIGHT, room))
+
+    def _window_width(self) -> int:
+        """The width the content asks for, growing toward the page width as the page area opens (so the two animate together)."""
+        target = self.tab_target()
+        progress = min(1.0, self._tab_h / target) if target else 0.0
+        return round(self._content_w + max(0, self._tab_width() - self._content_w) * progress)
+
     def _relayout(self) -> None:
-        """Window = the conversation box on top + (while open) the browser tab under it."""
+        """Window = the conversation card on top + (while open) the page area flush under it, both as wide as the window allows."""
         if self._layout is not None and hasattr(self._panel, "view"):
             self._panel.view.setFixedHeight(self._html_h)
+        opened = self._tab_h > 0
         if self._tab is not None:
             self._tab.widget.setFixedHeight(max(0, self._tab_h))
-        self.setFixedSize(WIDTH, self._html_h + (self._tab_h + TAB_GAP if self._tab_h > 0 else 0))
+        if self._tab_box is not None:
+            self._tab_box.setFixedHeight(self._tab_h + PAD if opened else 0)
+        self.setFixedSize(self._window_width(), self._html_h + (self._tab_h + PAD if opened else 0))
 
     def _ensure_tab(self):
         if self._tab is None:
@@ -154,17 +216,29 @@ class AssistantOverlay(QWidget):
                 self._tab_factory = lambda: PageTab(default_path().parent)
             self._tab = self._tab_factory()
             self._tab.closed.connect(self.close_page)
-            if self._layout is not None:
-                self._layout.addSpacing(0)
-                self._layout.addWidget(self._tab.widget)
+            if self._layout is not None:                      # the page sits in a transparent frame with the card's own side and bottom margin
+                self._tab_box = QWidget()
+                inset = QVBoxLayout(self._tab_box)
+                inset.setContentsMargins(PAD, 0, PAD, PAD)
+                inset.addWidget(self._tab.widget)
+                self._layout.addWidget(self._tab_box)
+                self._tab_box.hide()
         return self._tab
+
+    def _show_tab(self, visible: bool) -> None:
+        if self._tab is None:
+            return
+        if self._tab_box is not None:
+            self._tab_box.setVisible(visible)
+        self._tab.widget.setVisible(visible)
 
     def prepare_tab(self) -> None:
         """Create the (hidden) browser tab ahead of time: its first start-up takes a few seconds, which the first search should not have to wait for."""
-        tab = self._ensure_tab()
-        tab.widget.hide()
+        self._ensure_tab()
+        self._show_tab(False)
 
     def shutdown(self) -> None:
+        self._esc.release()
         if self._tab is not None and hasattr(self._tab, "shutdown"):
             self._tab.shutdown()
 
@@ -172,17 +246,13 @@ class AssistantOverlay(QWidget):
         return self._tab is not None and self._tab_h > 0
 
     def show_page(self, url: str) -> None:
-        """Open `url` in the tab under the conversation (and make sure the window is showing)."""
+        """Open `url` in the page area under the conversation (and make sure the window is showing)."""
         tab = self._ensure_tab()
         if not tab.load(url):
             return
         self.show_called()
         self._timer.stop()
-        self._animate_tab(self._tab_target())
-
-    def _tab_target(self) -> int:
-        from assistant.panel import PANEL_HEIGHT
-        return PANEL_HEIGHT
+        self._animate_tab(self.tab_target())
 
     def close_page(self) -> None:
         if self._tab is not None and self._tab_h > 0:
@@ -190,7 +260,8 @@ class AssistantOverlay(QWidget):
 
     def _animate_tab(self, target: int) -> None:
         if self._tab is not None and target > 0:
-            self._tab.widget.show()
+            self._show_tab(True)
+            self._js("joined", True)                          # the card squares its bottom corners and drops its bottom margin: one piece with the page
         self._anim.stop()
         self._anim.setStartValue(float(self._tab_h))
         self._anim.setEndValue(float(target))
@@ -202,8 +273,9 @@ class AssistantOverlay(QWidget):
 
     def _after_tab_animation(self) -> None:
         if self._tab is not None and self._tab_h <= 0:
-            self._tab.widget.hide()
+            self._show_tab(False)
             self._tab_h = 0
+            self._js("joined", False)
             self._relayout()
 
     # ---- python -> page ----
@@ -223,26 +295,39 @@ class AssistantOverlay(QWidget):
         """Appear (Nova was called)."""
         if not self.isVisible():
             self.turns.clear()
+            if hasattr(self._panel, "start"):
+                self._panel.start()
             self._js("clear")
             self.show()
             self._js("show")
+            self._js("limits", self._max_height())            # long answers may use the height the screen allows
+        if self.auto_hide:
+            self._esc.grab()
         self.raise_()
 
     def dismiss(self) -> None:
         """Fade out and hide; the next call starts a fresh conversation."""
         self._timer.stop()
+        self._esc.release()                                   # Esc goes back to the other apps at once
         if not self.isVisible():
             return
         if self._tab is not None:
             self._tab_h = 0
-            self._tab.widget.hide()
+            self._show_tab(False)
+            self._js("joined", False)
             self._relayout()
         self._js("hide")
         QTimer.singleShot(FADE_MS, self._really_hide)
 
     def _really_hide(self) -> None:
+        self._esc.release()
         self.hide()
         self._set("idle")
+        if self.auto_hide:                                    # in the main app she is gone from the screen: her page and the results tab are freed
+            if hasattr(self._panel, "discard"):
+                self._panel.discard()
+            if self._tab is not None and hasattr(self._tab, "discard"):
+                self._tab.discard()
 
     def _arm(self, ms: int) -> None:
         if self.auto_hide:
@@ -250,7 +335,9 @@ class AssistantOverlay(QWidget):
 
     def _settle(self) -> None:
         """The hide timer ran out."""
-        if self.tab_open():
+        if self.state in ("thinking", "speaking"):           # she is working: never close under her. The voice side ends the conversation when it is over
+            self._arm(BUSY_HIDE_MS)
+        elif self.tab_open():
             self._set("idle")
         elif self.auto_hide:
             self.dismiss()
@@ -269,7 +356,7 @@ class AssistantOverlay(QWidget):
         elif kind in ("loading", "idle"):
             self._set(kind)
         elif kind == "end":
-            if self.tab_open():                              # the user is reading what was found: the window stays until they close it
+            if self.tab_open() and text != "explicit":       # silence while the user reads what was found: the window stays until they close it (an explicit close closes it)
                 self._set("idle")
             else:
                 self.dismiss() if self.auto_hide else self._set("idle")
@@ -277,11 +364,16 @@ class AssistantOverlay(QWidget):
             self._conversation_event(kind, text)
 
     def _conversation_event(self, kind: str, text: str) -> None:
+        if kind == "working" and self.auto_hide and not self.isVisible():
+            return                                           # progress is only shown inside a conversation that is already on screen
         if self.auto_hide:
             self.show_called()
         if kind == "wake" or kind == "listening":
             self._set("listening")
-            self._arm(REST_HIDE_MS)
+            self._timer.stop()                               # an open conversation never closes by itself: only "Nova close", the mic button or Esc end it
+        elif kind == "working":                              # Nova is hearing / understanding: show it, so the wait is never a blank bar
+            self._set("thinking", text)
+            self._arm(BUSY_HIDE_MS)
         elif kind == "heard":
             self.close_page()                                # a new request replaces the previous exchange, tab included
             self._turn("you", text)
@@ -301,7 +393,7 @@ class AssistantOverlay(QWidget):
             self._arm(BUSY_HIDE_MS)
         elif kind == "failed":
             self._set("failed", text[:60])
-            self._arm(REST_HIDE_MS)
+            self._arm(FAILED_HIDE_MS)
 
     # ---- keep the window usable ----
     def keyPressEvent(self, e):

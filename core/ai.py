@@ -23,7 +23,7 @@ PROVIDERS = {
     "custom": {"name": "Custom / local (OpenAI-compatible)", "base": "", "model": "", "keyUrl": ""},
 }
 DEFAULT_CONFIG = {"provider": "openrouter", "models": {}, "customBase": "", "fallback": True,
-                  "stt": {"provider": "groq", "model": "", "language": ""},   # "" = choose automatically
+                  "stt": {"provider": "groq", "model": "", "language": "en"},   # "en" or "hi" only: never automatic detection
                   "saveToNotes": True, "saveTranscript": False}
 BUSY = "Still answering the previous question"
 ANSWER_STYLES = ("brief", "detailed")
@@ -94,6 +94,8 @@ def validate_config(c) -> dict:
         for k in ("provider", "model", "language"):
             if isinstance(stt.get(k), str) and len(stt[k]) <= 100:
                 out["stt"][k] = stt[k].strip()
+        if out["stt"].get("language") not in ("en", "hi"):      # only English and Hindi exist: anything else (blank = auto, a stale value) becomes English
+            out["stt"]["language"] = "en"
     return out
 
 

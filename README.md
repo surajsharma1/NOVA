@@ -5,16 +5,44 @@ Local-first personal command center for Kubuntu/Linux. No cloud, no accounts, ne
 Native PySide6 window hosting a Next.js UI (static export, served from local files over a private
 `nova://` scheme). Python core + SQLite (`~/.local/share/nova/nova.db`, owner-only permissions).
 
+## Web demo (read this first)
+
+A static, in-browser edition of the UI runs at https://nova-desktop-ai-demo.embarko.app with **sample data only**. It is a showcase: nothing is
+installed, nothing is uploaded, and your input stays in your browser's local storage. The real NOVA is a **Linux desktop app**. Features that
+need the operating system run only there: the microphone and "Hey Nova" wake word, screen and meeting recording, Docker, the encrypted vault on
+disk (CryFS-free, AES-256), real Gmail / Calendar / Drive over your own OAuth app, system volume, window control and the system tray.
+
+Build the demo yourself (from `web/`): `NEXT_PUBLIC_WEB_EDITION=1 pnpm run build` writes the static site to `web/out-web/`. The mock engine
+lives in `web/lib/web/` and is switched on only by that variable, so the desktop build never includes it.
+
+**Requirements for the desktop app:** Linux (developed on Kubuntu/openSUSE with KDE Plasma), Python 3.11+, Node 20+ with pnpm or npm, a
+Secret Service / KWallet keyring for API keys, and optionally Docker. It never runs as root.
+
+**Before you make a fork public:** this repo ships no keys. Your own OAuth client id/secret, API keys and the database stay on your machine
+(keyring, `~/.local/share/nova/`). Do not commit `.env` files or `models/`.
+
 ## Run
 
     ./start.sh            # first run creates .venv, installs deps and builds the UI (needs node + pnpm/npm once)
     ./start.sh --dev      # Next.js hot-reload
-    ./start.sh --qml      # legacy QML UI (to be removed)
 
 A second launch just raises the running window. Closing the window hides NOVA to the tray
 (tray menu: Open / Quit). If no system tray exists, closing quits.
 
 ## Hey Nova (voice assistant)
+
+**Only what is needed runs.** While nobody is talking to her, the only thing running is the small wake-word detector (with the microphone, when "Always listen" is on). The
+speech models, her voice, the Nova model and the translator load when she is called, and are all released when the conversation ends ("Nova close", Esc, or 2 minutes of
+silence), or about 30 s after a false wake-up. The floating window and its results tab are loaded only while she is on screen. NOVA's own window is freed 5 s after it is hidden to
+the tray (it loads again in about 2 s and stays unlocked), and is not loaded at all when NOVA starts in the tray. A question the AI cannot answer opens the web results in her window;
+a link you click there opens in your own browser (nothing opens without a click).
+
+**On demand (default).** The microphone and speech models are idle until you ask, so TV, music and other people can never start her and the CPU stays quiet.
+Press **Meta+Space** or **Ctrl+Alt+Space** (install them once with `tools/install_wake_shortcut.sh`), or choose **Talk to Nova** in the tray menu, and start talking: no "Hey Nova" needed.
+The microphone is released again after 30 s of silence (`NOVA_IDLE_CLOSE_S=<seconds>` to change it), or when you say "Nova close" or press Esc.
+To go back to the old always-listening behaviour tick **Always listen for "Hey Nova"** in the tray menu (or start with `NOVA_LISTEN=always`; `NOVA_LISTEN=manual` forces on-demand).
+The sections below describe what she does once awake, and the always-listening mode.
+
 
 NOVA listens for **"Hey Nova"** while it runs (local speech-to-text, nothing is uploaded). A small floating window appears like
 Siri, answers, and disappears. Say **"Hey Nova, open Nova"** to bring the main window up, or "open Firefox", "volume 30",
@@ -42,6 +70,37 @@ without a shell and never with sudo; keys, passwords and NOVA's own data are off
 **Greetings.** Any greeting with her name wakes her — "Hey Nova", "Hello Nova", "Hi Nova", "Good morning Nova", "Namaste Nova"… — and the chat opens with a
 greeting for the time of day and an offer to help ("Good evening. How can I help you today?"), spoken and shown, then she listens. "Good night Nova" says goodbye.
 
+**Everything in NOVA, by voice or typing.** The Assistant page has a **Nova** tab: type (or dictate) the same things you can say, and she uses the same brain and the same safety rules. She can
+read, search, reply to, send, draft, archive, trash and star Gmail; list/read/create/edit/pin/delete notes; list and start projects; list containers, read their logs, start/stop/restart them;
+list and run workflows; start, pause, stop and add notes to a meeting and summarise the last one; control NOVA's own music player; show space and cleanups; read and change a few safe settings
+(theme, performance, speech language); list, create and delete calendar events and tasks; find contacts; and open any section ("open the notes section"). Anything that sends, deletes, stops
+or runs something is read back and waits for a spoken or clicked **yes**; saving a draft and archiving mail (both undoable) do not. Text she reads from outside (an email, a note, a log) is
+treated as data: after reading it she asks before changing anything. Every one of these tools refuses while NOVA is locked. The *Call helper* tab is the old meeting question-answering chat.
+
+**Her voice.** She always answers in English, in a female voice (Settings → Voice: pick one and it changes on her next sentence; ▶ plays a sample). She understands English and Hindi.
+
+**Mail.** The Mail page is a full Gmail client: labels, search with Gmail operators, conversation view, safe HTML (remote images blocked until you allow them), attachments, reply/reply-all/forward,
+drafts with autosave, signatures, bulk actions and undo. Signing in again is needed once after an update that adds permissions.
+
+**Her model.** Nova's own fine-tuned FunctionGemma (CPU, int8, `models/nova-functiongemma-*-ct2`) picks the tool; the AI provider answers open questions. Its prompt does not list the tools (the CPU
+engine garbles Gemma prompts over 512 tokens), so adding a tool means regenerating the data (`tools/functiongemma/gen_dataset.py`), retraining (`train.py --base <last model>`; GPU environment
+in `~/.venvs/nova-train`), evaluating (`eval.py`), exporting (`export_ct2.sh`) and pointing `assistant/gemma.py` at it. Until then NOVA sees the fingerprint mismatch and uses the AI provider.
+
+**Staying open.** Once Nova is woken ("Hey Nova", or the keyboard shortcut) she stays open until you tell her to close (or 2 minutes pass in silence), and she
+does as many tasks as you give her. While she is open **everything you say is input** — no "Hey Nova" needed, "Nova, …" works too, and nothing is filtered out as
+"room noise" or "side-talk", because among other people there is always other speech and such a filter only ever discards your own request. (Only a lone filler sound
+such as "uh" or "hmm" is ignored.) If you speak while she is talking she stops and takes what you said as the next input. "Thanks" and "never mind" do not close her.
+Because she listens to everything while open, other people's speech near the microphone can also be answered: close her ("Nova close") when you are done. The microphone
+noise filter can be switched off with `NOVA_MIC_DENOISE=0`.
+
+**Closing her.** Say "Nova close", "close yourself", "close the assistant", "goodbye", "that's all" or "go away"; press the mic button or Esc (anything she was still
+working out is dropped, so it never pops open again); or cut her off and say "stop" / "quiet" / "enough". The window never closes while she is thinking or speaking,
+and a page shown in it stays open until you close her. After 2 minutes of silence she closes by herself (`NOVA_IDLE_CLOSE_S=<seconds>` changes that). A confident "Nova close" closes her at once, without waiting for the big speech model.
+
+**Hearing accurately.** The accurate speech model starts loading the moment she is called, and a request the quick model was unsure of waits for it (up to 12 s)
+rather than being answered from a bad guess. If the request is still unintelligible she says "Sorry, I didn't catch that" and listens again (twice at most, then she
+stays quiet instead of looping); she never answers a question she invented. Commands she already understands by rule ("open Chrome", "sleep", "volume 30") skip all of this.
+
 **Messaging.** "Hey Nova, open Teams and message Tarun" (or "message Tarun saying I'll be late"): Nova finds Tarun in
 `~/.local/share/nova/contacts.txt` (create it with `python -m assistant --contacts`; one person per line, `Tarun = tarun@yourcompany.com`), asks what to
 say, reads it back and waits for a spoken **yes**. Then it opens the Teams chat with the text already in the box and, only if Teams is verified to be the
@@ -54,9 +113,54 @@ Speech recognition and Nova's voice are both local. `small.en` listens all the t
 `NOVA_STT_ALWAYS_REFINE=1` to always use it, trading speed for accuracy). Piper speaks the answers with the high-quality voice. To teach Nova names she has never heard (people,
 projects) put them one per line in `~/.local/share/nova/vocabulary.txt`. Swap models with `NOVA_STT_MODEL` / `NOVA_STT_FAST_MODEL`. Everything Nova hears and does is logged to `~/.local/share/nova/assistant.log`.
 
+### Calling Nova from across the room, over music, and in Hindi
+
+- **Just "Nova".** "Hey" is optional: the detector fires on her name alone, anywhere in a sentence ("play the next song, Nova"). Since the voice detector
+  opens a sentence late under noise and the noise filter eats its first word, her name is also listened for in the raw microphone stream, all the time
+  (`RollingSpotter`: nothing runs in a silent room, and only a short window is checked every 0.6 s while something speech-like is heard).
+- **Far away.** The detector opens on a fainter voice (`VAD_ON`), a lone "Nova" (0.25 s of speech) counts, and when the echo-cancelling "NOVA Clean Mic"
+  exists Nova listens on it (WebRTC noise suppression and automatic gain) instead of the bare microphone.
+- **Over music.** Your laptop's speakers are in the microphone too. Run `tools/enable_echo_cancel.sh` once: it routes the speakers through PipeWire's
+  echo canceller so the song is subtracted from what Nova hears (`--remove` undoes it; it restarts the audio server, so music pauses for a moment). The log
+  says at start-up whether the song is being cancelled.
+- **Hindi.** Speak Hindi and Nova translates it to English before acting (Whisper writes it in Devanagari, `assistant/translate.py` translates it, fully
+  offline: `.venv/bin/python tools/fetch_translate_model.py`, 600 MB, once). She always answers in English until you say **"speak in Hindi"**; then every
+  reply is translated and read by a Hindi voice (`hi_IN-priyamvada-medium`, same folder as the English voice) until you say **"speak English"**.
+
+### Wake word and power use
+
+A tiny detector (`assistant/kws.py`, about 25 ms per utterance) listens for "Hey Nova"; Whisper only runs when it fires, so ordinary speech, music and
+video cost almost nothing. Without its weights (`~/.local/share/nova/models/wake/hey_nova.npz`) Nova falls back to transcribing everything, which is
+the expensive mode. The log line `wake gate: keyword model (...)` at start-up tells you which one is active.
+
+Train it on **your own voice and microphone** by recording yourself saying "Hey Nova" 15-30 times (any format ffmpeg reads, one phrase every second or so),
+then, from the repo root (about 35 minutes, mostly one-off speech synthesis; run it niced):
+
+    PYTHONPATH=. nice -n 19 .venv/bin/python tools/wake/build_dataset.py /tmp/nova-wake --personal "my-recording.mp3"
+    PYTHONPATH=. .venv/bin/python tools/wake/train.py /tmp/nova-wake
+
+Every fourth phrase is held out so the report shows how well *your* voice is recognised. Restart Nova afterwards. Re-run it with a new recording whenever you change
+microphone or room. The big model (`large-v3-turbo`, about 1.5 GB) is loaded the first time a request needs it and released after 5 minutes unused
+(`NOVA_STT_IDLE_UNLOAD_S`, `0` = keep it); Whisper uses at most 4 threads (`NOVA_STT_THREADS`).
+
+## What the assistant can do with your accounts and notes
+
+"What's on my calendar tomorrow", "when is my next meeting", "any new email", "what are my tasks", "add a task to call the plumber", "remember that the
+wifi password is on the fridge", "what did I note about the dentist", "remind me in ten minutes to call mom" (shown and spoken when due), "where is the Save
+button", "what's on my screen". Requests the rules don't catch ("am I free this afternoon") are understood by meaning with a small local model; only harmless
+read-only requests are ever routed that way. Several commands in one breath ("open Firefox and turn the volume down") run in order, and an app launch starts
+as soon as it is certain, while you are still speaking. Notes are found by meaning (local embeddings). The voice is Kokoro when its model is installed
+(Piper otherwise; `NOVA_VOICE=piper` forces Piper). Reading the screen needs Tesseract: `sudo zypper install tesseract-ocr tesseract-ocr-traineddata-english`.
+Models live in `~/.local/share/nova/models/` (`embed/all-MiniLM-L6-v2`, `voice/kokoro-multi-lang-v1_0`).
+
 ## Modules
 
 - **Home** — pinned projects, quick-run workflows, Docker summary, latest notes, New note / Start meeting.
+- **Mail** — Gmail and Outlook inside NOVA through their official APIs (no browser window laid over the app). Opt-in: sign in with Google or Microsoft
+  (your own app registration; one-time setup shown on the page). Mail is shown as plain text only. Tokens live in the desktop keyring.
+- **Workspace** — Calendar, Tasks, Files (Google Drive / OneDrive), Contacts and Google Docs & Sheets, for Google and Microsoft accounts, through the same sign-in as
+  Mail. Download files to ~/Downloads, add or delete events, tick off tasks, read and append to a Doc, read and write a Sheet range. After upgrading, the page asks
+  you to sign in once more so NOVA can be given the new permissions.
 - **Notes** — search, pin, delete (confirm), autosave 500 ms after you stop typing.
 - **Projects** — folder, editor, terminal commands, ports. *Start* opens the editor, one terminal per
   command in the folder, and warns about ports already in use.
@@ -107,6 +211,8 @@ projects) put them one per line in `~/.local/share/nova/vocabulary.txt`. Swap mo
   list of what you wrote, and the AI chat (same conversation as the Assistant page, with what it can see; drag its
   bottom-right corner to any size, A−/A+ for text size, Auto-answer switch); also
   `start.sh --quick-note` (bind it to a KDE shortcut) for a timestamped note, or a normal note when idle.
+- **Wake Nova by key** — `tools/install_wake_shortcut.sh` (KDE) binds **Meta+Space** and **Ctrl+Alt+Space** to "listen to me now": Nova opens and takes one
+  command with no "Hey Nova" (`start.sh --wake`; `tools/install_wake_shortcut.sh --remove` undoes it).
 - **Keyboard** — Ctrl+K palette, `?` help, Ctrl+1..6 pages, Ctrl+N new, Ctrl+F search, Ctrl+S save,
   Ctrl+Enter save & run, Delete removes the selected item (with confirm).
 - **Export** — meetings (with video positions) and all notes to Markdown in `~/Documents/NOVA Exports`.
@@ -150,7 +256,7 @@ projects) put them one per line in `~/.local/share/nova/vocabulary.txt`. Swap mo
     cd web && pnpm build              # typecheck + static export to web/out
 
 Layout: `main.py` (entry) · `webshell.py` (window/security) · `tray.py` · `instance.py` · `core/` (logic) ·
-`web/` (Next.js UI) · `ui/` (legacy QML) · `tests/`.
+`web/` (Next.js UI) · `tests/`.
 
 ## One-time: install the admin helper (for system cleanups)
 

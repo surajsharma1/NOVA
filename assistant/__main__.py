@@ -17,7 +17,8 @@ def main(argv=None) -> int:
     ap.add_argument("--gui", action="store_true", help="floating Nova window + always-listening voice (what start-assistant.sh runs)")
     ap.add_argument("--autostart", choices=("on", "off"), help="start NOVA (with Hey Nova listening) in the tray at every login")
     ap.add_argument("--contacts", action="store_true", help="create/show the file listing the people Nova can message")
-    ap.add_argument("--grant-keyboard", action="store_true", help="one-time permission so Nova can press Enter to send a message (shows a desktop dialog)")
+    ap.add_argument("--grant-keyboard", action="store_true", help="one-time permission so Nova can type, press keys and click for you (shows a desktop dialog)")
+    ap.add_argument("--test-pointer", action="store_true", help="move the mouse pointer to the middle and to two other spots (no clicks) to check it lands where it should")
     ap.add_argument("--listen", action="store_true", help="listen on the microphone for 'Hey Nova'")
     args = ap.parse_args(argv)
     if args.contacts:
@@ -26,13 +27,32 @@ def main(argv=None) -> int:
         return 0
     if args.grant_keyboard:
         from core.remotekeys import KeyboardUnavailable, PortalKeyboard
-        print("A dialog will ask whether NOVA may control the keyboard. Choose Allow. (Nova only ever presses Enter, only to send a message you confirmed.)", file=sys.stderr)
+        print("A dialog will ask whether NOVA may control the keyboard and mouse. Choose Allow.", file=sys.stderr)
         try:
             PortalKeyboard().grant()
         except KeyboardUnavailable as e:
             print(f"Not granted: {e}", file=sys.stderr)
             return 1
-        print("Granted. Nova can now send the messages you confirm.", file=sys.stderr)
+        print("Granted. Nova can now type, press keys and click when you ask.", file=sys.stderr)
+        return 0
+    if args.test_pointer:
+        import time
+        from assistant.screen import screen_info
+        from core.remotekeys import KeyboardUnavailable, PortalKeyboard
+        from PySide6.QtGui import QGuiApplication
+        app = QGuiApplication([])
+        w, h, screens = screen_info()
+        if screens > 1:
+            print("Pointer control is only set up for one screen so far: unplug the other monitor to test it.", file=sys.stderr)
+            return 1
+        print(f"Watch the mouse pointer: it will go to the middle, then 1/4 across and down, then 3/4 across and down ({w}x{h}).", file=sys.stderr)
+        try:
+            for fx, fy in ((0.5, 0.5), (0.25, 0.25), (0.75, 0.75)):
+                PortalKeyboard().move_pointer(fx * w, fy * h, w, h)
+                time.sleep(1.5)
+        except KeyboardUnavailable as e:
+            print(f"Could not move the pointer: {e}", file=sys.stderr)
+            return 1
         return 0
     if args.autostart:
         from pathlib import Path

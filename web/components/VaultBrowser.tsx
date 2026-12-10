@@ -6,6 +6,7 @@ import { FolderPicker } from "./FolderPicker";
 import { Icon } from "./VaultIcons";
 import { VaultPreviewPane } from "./VaultPreviewPane";
 import { fmtDate, fmtSize, joinPath } from "./vaultUtils";
+import { PANE } from "./GlassScene";
 
 type SortKey = "name" | "size" | "mtime";
 type Note = { tone: "ok" | "err"; text: string };
@@ -14,6 +15,7 @@ type Edit = { mode: "mkdir" | "rename"; value: string };
 const pill = "inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-[#e9e2d0]/20 bg-white/[0.04] px-4 text-[13px] font-semibold tracking-wide text-[#e6dec8] hover:border-[#b8934d]/60 hover:bg-[#b8934d]/15 disabled:cursor-default disabled:opacity-35 disabled:hover:border-[#e9e2d0]/20 disabled:hover:bg-white/[0.04]";
 const field = "h-9 rounded-full border border-[#e9e2d0]/20 bg-black/40 px-4 text-[14px] text-[#f1ead8] placeholder:text-[#8f8873] focus:border-[#b8934d]/70";
 const PICKER_Z = "z-[70]";
+const WEB_DEMO = process.env.NEXT_PUBLIC_WEB_EDITION === "1";
 
 const sorted = (items: VaultItem[], key: SortKey, dir: 1 | -1) =>
   items.toSorted((a, b) => {
@@ -113,6 +115,20 @@ export function VaultBrowser({ vault }: { vault: VaultStatus }) {
         setNote({ tone: r.skipped ? "err" : "ok", text: r.skipped ? `${base}. ${r.skipped} skipped: ${r.errors[0] ?? ""}` : base });
       }).catch(fail).finally(() => setBusy(""));
   };
+  // web demo only: real files from the visitor's device (<= 2 MB each), read in the browser
+  const localInput = useRef<HTMLInputElement>(null);
+  const addLocal = (list: FileList | File[]) => {
+    const picked = Array.from(list);
+    if (!picked.length) return;
+    setBusy("Encrypting into the vault…"); setNote(null);
+    Promise.all(picked.map((f) => (f.size > 2 * 1024 * 1024 ? Promise.resolve({ name: f.name, size: f.size, dataUrl: "" })
+      : new Promise<{ name: string; size: number; dataUrl: string }>((ok) => { const r = new FileReader(); r.onload = () => ok({ name: f.name, size: f.size, dataUrl: String(r.result) }); r.onerror = () => ok({ name: f.name, size: f.size, dataUrl: "" }); r.readAsDataURL(f); }))))
+      .then((files) => api<VaultImportResult>("vault.files.import", { id, path: dir, sources: [], files: files.filter((f) => f.dataUrl) }).then((r) => {
+        const big = files.length - files.filter((f) => f.dataUrl).length;
+        show(r);
+        setNote({ tone: r.skipped || big ? "err" : "ok", text: `Added ${r.added} file${r.added === 1 ? "" : "s"}${big ? `. ${big} skipped: the web demo keeps files up to 2 MB` : ""}` });
+      })).catch(fail).finally(() => setBusy(""));
+  };
   const doExport = (folder: string) => {
     setExporting(false); setBusy("Decrypting to your folder…"); setNote(null);
     api<VaultExportResult>("vault.files.export", { id, paths: chosen.map((c) => joinPath(dir, c.name)), folder })
@@ -156,6 +172,10 @@ export function VaultBrowser({ vault }: { vault: VaultStatus }) {
       <div className="flex flex-wrap items-center gap-2">
         <button className={pill} onClick={() => setAdding(true)} disabled={!!busy}><Icon name="plus" />Add files…</button>
         <button className={pill} onClick={() => setEdit({ mode: "mkdir", value: "" })} disabled={!!busy}><Icon name="folder" />New folder</button>
+        {WEB_DEMO && (<>
+          <button className={pill} onClick={() => localInput.current?.click()} disabled={!!busy}><Icon name="plus" />From this device…</button>
+          <input ref={localInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) addLocal(e.target.files); e.target.value = ""; }} />
+        </>)}
         <span className="mx-1 h-5 w-px bg-[#e9e2d0]/15" />
         <button className={pill} disabled={!one || !!busy} onClick={() => one && openItem(one)}><Icon name="external" />{one?.dir ? "Open folder" : "Open"}</button>
         <button className={pill} disabled={!chosen.length || !!busy} onClick={() => setExporting(true)}><Icon name="export" />Export…</button>
@@ -178,11 +198,11 @@ export function VaultBrowser({ vault }: { vault: VaultStatus }) {
       )}
 
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
-        <div className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-[#e9e2d0]/12 bg-black/35">
+        <div {...PANE} className="flex min-h-0 flex-col overflow-hidden rounded-[26px] border border-white/25 bg-white/[0.025] shadow-[0_8px_30px_rgba(0,0,0,.28)] backdrop-blur-[2px]">
           <div className="grid grid-cols-[minmax(0,1fr)_84px_84px] gap-2 border-b border-[#e9e2d0]/10 px-4 py-2 text-[11.5px] font-bold uppercase tracking-[0.14em] text-[#a39c88]">
             {sortBtn("name", "Name", "text-left")}{sortBtn("size", "Size", "text-right")}{sortBtn("mtime", "Modified", "text-right")}
           </div>
-          <div ref={listRef} tabIndex={0} role="listbox" aria-multiselectable aria-label="Files" onKeyDown={key} className="min-h-0 flex-1 overflow-auto p-1.5 focus:outline-none">
+          <div ref={listRef} tabIndex={0} onDragOver={(e) => WEB_DEMO && e.preventDefault()} onDrop={(e) => { if (WEB_DEMO && e.dataTransfer.files.length) { e.preventDefault(); addLocal(e.dataTransfer.files); } }} role="listbox" aria-multiselectable aria-label="Files" onKeyDown={key} className="min-h-0 flex-1 overflow-auto p-1.5 focus:outline-none">
             {list?.parent != null && (
               <div className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-[14px] text-[#a39c88] hover:bg-white/10" onClick={() => go(list.parent!)}><Icon name="up" size={14} />Back</div>
             )}
@@ -215,7 +235,7 @@ export function VaultBrowser({ vault }: { vault: VaultStatus }) {
             <span>↑↓ move · Enter open · F2 rename · Del delete</span>
           </div>
         </div>
-        <div className="min-h-0 overflow-hidden rounded-2xl border border-[#e9e2d0]/12 bg-black/35 p-4">
+        <div {...PANE} className="min-h-0 overflow-hidden rounded-[26px] p-4 border border-white/25 bg-white/[0.025] shadow-[0_8px_30px_rgba(0,0,0,.28)] backdrop-blur-[2px]">
           <VaultPreviewPane items={chosen} preview={prev} kind={vault.kind} onOpen={openItem} />
         </div>
       </div>

@@ -98,6 +98,15 @@ r["then_it_listens_with_the_greeting_still_on_screen"] = o4.state == "listening"
 o4.event.emit("heard", "open youtube"); o4.event.emit("reply", "Opening YouTube"); app.processEvents()
 r["the_request_continues_the_same_chat"] = [t[0] for t in o4.turns] == ["nova", "you", "nova"]
 
+# ---- progress while Nova hears / understands ----
+o7, p7 = make(True)
+o7.event.emit("working", "One moment"); app.processEvents()
+r["progress_alone_never_opens_a_hidden_window"] = not o7.isVisible()
+o7.event.emit("greet", "Hi"); o7.event.emit("working", "One moment"); app.processEvents()
+r["inside_a_conversation_it_shows_the_thinking_animation_with_its_label"] = o7.isVisible() and o7.state == "thinking" and 'nova.set("thinking", "One moment");' in p7.js
+o7.event.emit("listening", ""); app.processEvents()
+r["and_goes_back_to_listening_when_nothing_came_of_it"] = o7.state == "listening"
+
 # ---- page -> python ----
 o2, p2 = make(True)
 got = []
@@ -108,8 +117,8 @@ stops = []
 o2.stop_requested.connect(lambda: stops.append(1))
 p2.command.emit("close", {}); r["mic_button_and_esc_silence_nova"] = stops == [1]
 p2.command.emit("size", {"h": "333.4"}); r["window_follows_page_height"] = o2.height() == 333
-p2.command.emit("size", {"h": "99999"}); r["height_capped"] = o2.height() == ov.MAX_HEIGHT
-p2.command.emit("size", {"h": "junk"}); r["bad_height_ignored"] = o2.height() == ov.MAX_HEIGHT
+p2.command.emit("size", {"h": "99999"}); r["height_capped"] = o2.height() == o2._max_height() <= ov.MAX_HEIGHT
+p2.command.emit("size", {"h": "junk"}); r["bad_height_ignored"] = o2.height() == o2._max_height()
 o2.event.emit("wake", ""); p2.command.emit("close", {}); app.processEvents()
 r["close_dismisses_in_siri_mode"] = any("nova.hide()" in j for j in p2.js)
 
@@ -120,9 +129,9 @@ p5.command.emit("size", {"h": "180"}); app.processEvents()
 r["window_is_just_the_box_at_first"] = o5.height() == 180 and not o5.tab_open()
 o5.page_requested.emit("https://www.google.com/search?q=linux"); settle()
 r["a_page_request_opens_the_window_and_the_tab"] = o5.isVisible() and tabs[0].loaded == ["https://www.google.com/search?q=linux"] and o5.tab_open()
-r["the_window_grows_by_the_tab"] = o5.height() == 180 + 380 + ov.TAB_GAP
+r["the_window_grows_by_the_tab"] = o5.height() == 180 + o5.tab_target() + ov.PAD
 p5.command.emit("size", {"h": "260"}); app.processEvents()
-r["a_longer_answer_grows_the_box_and_the_tab_stays"] = o5.height() == 260 + 380 + ov.TAB_GAP
+r["a_longer_answer_grows_the_box_and_the_tab_stays"] = o5.height() == 260 + o5.tab_target() + ov.PAD
 o5.event.emit("end", ""); settle(100)
 r["the_window_stays_open_while_you_read_the_page"] = o5.isVisible() and o5.tab_open()
 o5._settle(); r["even_when_the_timer_runs_out"] = o5.isVisible() and o5.tab_open()
@@ -134,6 +143,52 @@ tabs[0].allow = False; o5.show_page("https://192.168.0.1/"); settle()
 r["a_page_the_tab_refuses_opens_nothing"] = not o5.tab_open()
 o5.show_page("https://example.org/b"); settle(); o5.dismiss(); settle(400)
 r["dismissing_closes_everything"] = not o5.isVisible() and not o5.tab_open()
+
+# ---- the window follows its content: wider for a long answer, widest with a page open ----
+o8, p8 = make(True, tab_factory=lambda: FakeTab())
+o8.event.emit("wake", ""); app.processEvents()
+r["starts_at_the_base_width"] = o8.width() == ov.BASE_WIDTH
+p8.command.emit("size", {"h": "200", "w": str(ov.WIDE_WIDTH)}); app.processEvents()
+r["a_long_answer_widens_the_window"] = o8.width() == ov.WIDE_WIDTH
+p8.command.emit("size", {"h": "200", "w": "99999"}); app.processEvents()
+r["the_requested_width_is_bounded"] = o8.width() == ov.WIDE_WIDTH
+p8.command.emit("size", {"h": "200", "w": "junk"}); app.processEvents()
+r["a_bad_width_is_ignored"] = o8.width() == ov.WIDE_WIDTH
+p8.command.emit("size", {"h": "200", "w": str(ov.BASE_WIDTH)}); app.processEvents()
+r["a_short_answer_narrows_it_again"] = o8.width() == ov.BASE_WIDTH
+o8.show_page("https://example.org/"); settle()
+r["a_page_widens_the_window_for_the_page"] = o8.width() == o8._tab_width() > ov.BASE_WIDTH
+r["the_page_is_told_it_is_joined_to_the_card"] = any(j == "nova.joined(true);" for j in p8.js)
+r["the_page_is_told_how_much_room_the_screen_has"] = any(j.startswith("nova.limits(") for j in p8.js)
+o8.close_page(); settle()
+r["closing_the_page_gives_the_width_back"] = o8.width() == ov.BASE_WIDTH and any(j == "nova.joined(false);" for j in p8.js)
+a = o8._area()
+r["never_wider_than_the_screen"] = a is None or o8._tab_width() <= a.width() - 2 * ov.SCREEN_MARGIN
+r["never_taller_than_the_screen"] = a is None or o8._max_height() <= a.height() - 2 * ov.SCREEN_MARGIN
+
+# ---- closing: never while Nova is working, always when the user says so ----
+o9, p9 = make(True)
+o9.event.emit("wake", ""); o9.event.emit("heard", "something long"); app.processEvents()
+o9._settle(); settle(100)
+r["the_window_never_closes_while_nova_is_thinking"] = o9.isVisible() and o9.state == "thinking" and not any(j == "nova.hide();" for j in p9.js)
+o9.event.emit("reply", "an answer"); app.processEvents()
+o9._settle(); settle(100)
+r["nor_while_she_is_speaking"] = o9.isVisible() and o9.state == "speaking" and not any(j == "nova.hide();" for j in p9.js)
+r["the_safety_net_for_a_dead_voice_thread_is_generous"] = ov.BUSY_HIDE_MS >= 300000
+o9.event.emit("listening", ""); app.processEvents()
+settle(450)
+r["an_open_conversation_has_no_timer_and_stays_open"] = o9.isVisible() and not o9._timer.isActive() and o9.state == "listening"
+o9.event.emit("heard", "another task"); o9.event.emit("reply", "done"); o9.event.emit("listening", ""); app.processEvents()
+r["and_after_every_task_too"] = o9.isVisible() and not o9._timer.isActive()
+o9.event.emit("end", "explicit"); settle(450)
+r["until_she_is_told_to_close"] = not o9.isVisible()
+tabs10 = []
+o10, p10 = make(True, tab_factory=lambda: (tabs10.append(FakeTab()) or tabs10[-1]))
+o10.show_page("https://example.org/"); settle()
+o10.event.emit("end", ""); settle(100)
+r["silence_leaves_a_page_open_for_reading"] = o10.isVisible() and o10.tab_open()
+o10.event.emit("end", "explicit"); settle(450)
+r["but_an_explicit_close_closes_it_page_and_all"] = not o10.isVisible() and not o10.tab_open()
 
 # ---- warming up the tab ----
 warm = []

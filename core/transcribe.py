@@ -90,8 +90,7 @@ class SttClient:
 
     def transcribe(self, wav: bytes) -> str:
         fields = {"model": self.model, "response_format": "json", "temperature": "0"}
-        if self.language:
-            fields["language"] = self.language
+        fields["language"] = self.language if self.language in ("en", "hi") else "en"
         body, ctype = _multipart(fields, "speech.wav", wav)
         req = urllib.request.Request(f"{self.base}/audio/transcriptions", data=body, method="POST",
                                      headers={"Content-Type": ctype, "Authorization": f"Bearer {self.key}", "User-Agent": UA})

@@ -13,9 +13,8 @@ MAX_BYTES = 6_000_000        # per picture, after decoding
 MAX_THUMB = 200_000
 MAX_ITEMS = 24
 KEY_ITEMS, KEY_CURRENT = "bg_items", "bg_current"
-# Animated backgrounds: NOVA's own water (nova-water) + ThreeUI Community ones. Keep in sync with web/components/threeui/bg/registry.tsx (a test checks).
-ANIMATED = ("nova-water", "bell-field", "liquid-form", "ribbon-field", "stream-convergence", "condensation", "energy-orb", "crt-terminal",
-            "generative-tree", "flow-field")
+# Animated backgrounds: three ThreeUI Community ones. Keep in sync with web/components/threeui/bg/registry.tsx (a test checks).
+ANIMATED = ("ribbon-field", "energy-orb", "flow-field")
 ANIM_PREFIX = "anim:"
 PREF_RANGES = {"dim": (0, 90), "blur": (0, 24)}
 DEFAULT_PREFS = {"dim": 45, "blur": 0}

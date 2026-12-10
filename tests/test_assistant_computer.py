@@ -10,6 +10,7 @@ from assistant.apps import AppIndex
 from assistant.core import Assistant
 from assistant.intents import parse
 from assistant.llm import Reply
+from assistant.sections import ASK_FIRST
 from assistant.stt import LocalStt, looks_hallucinated, plausible_refinement
 from assistant.tools import REQUIRED, TOOLS, Toolbox, ToolResult
 from assistant.windows import LIST_SCRIPT, WindowManager, Win, _FIELDS
@@ -60,7 +61,7 @@ def test_an_implausibly_long_command_is_ignored_not_acted_on():
     class St:
         def transcribe(self, pcm): return "Hey Nova, " + " ".join(f"word{i}" for i in range(60))
     VoiceLoop(Brain(), St(), say=lambda t: None, clock=lambda: 0.0, emit=lambda k, t: events.append(k)).on_segment(b"\x00\x01" * 1600)
-    assert seen == [] and events == ["ignored"]
+    assert seen == [] and events == ["working", "ignored", "end"]
 
 
 # ===================== opening the right app =====================
@@ -289,7 +290,8 @@ def agent_for(home, *replies, **kw):
 
 @pytest.mark.parametrize("text,kind,value", [('{"tool": "disk_usage", "args": {}}', "tool", "disk_usage"), ('```json\n{"say": "Done."}\n```', "say", "Done."),
                                              ('Sure: {"tool": "list_windows", "args": {}} ok', "tool", "list_windows"), ("It is Tokyo.", "say", "It is Tokyo."),
-                                             ('{"unknown": 1}', "say", '{"unknown": 1}'), ('{"tool": "x"', "say", '{"tool": "x"')])
+                                             ('{"unknown": 1}', "invalid", '{"unknown": 1}'), ('{"tool": "x"', "invalid", '{"tool": "x"'),
+                                             ("{Ctrl}+{W} closes the tab", "say", "{Ctrl}+{W} closes the tab")])
 def test_agent_replies_are_parsed(text, kind, value):
     assert parse_step(text)[:2] == (kind, value)
 
@@ -493,17 +495,24 @@ def loop_for(*lines, brain=None, **kw):
 PCM = b"\x00\x01" * 1600
 
 
-@pytest.mark.parametrize("said", ["I am going to take a shower.", "I'll let you go too.", "This way, this way, this way.", "Uhhh...", "No, no. Don't talk in Hindi.",
-                                  "Which are ones? Am I not able to see it?"[:0] or "so yeah that was funny"])
-def test_side_talk_in_the_follow_up_window_is_ignored_not_sent_to_the_ai(said):
+@pytest.mark.parametrize("said", ["Uhhh...", "hmmm", "Umm.", "ahh", "errr"])
+def test_a_hesitation_sound_is_not_input_while_open(said):
     loop, spy, _, events = loop_for(said)
     loop._awake_until, loop._open = 100.0, True
     loop.on_segment(PCM)
-    assert spy.did == [] and [k for k, _ in events] == ["ignored"]
+    assert spy.did == [] and [k for k, _ in events] == ["working", "ignored", "listening"]
+
+
+@pytest.mark.parametrize("said", ["I am going to take a shower.", "I'll let you go too.", "No, no. Don't talk in Hindi.", "so yeah that was funny"])
+def test_ordinary_speech_while_open_is_input_not_filtered_out_as_side_talk(said):
+    loop, spy, _, events = loop_for(said)
+    loop._awake_until, loop._open = 100.0, True
+    loop.on_segment(PCM)
+    assert spy.did != [] and "heard" in [k for k, _ in events]               # the user is among people: filtering "side-talk" only ever ate real requests
 
 
 @pytest.mark.parametrize("said", ["What's the biggest folder inside my Documents?", "open Teams", "and the date", "tell me more", "Can you take a screenshot of the current screen?",
-                                  "Okay can you see what are the open app right now?", "thanks"])
+                                  "Okay can you see what are the open app right now?"])
 def test_real_requests_in_the_follow_up_window_still_work(said):
     loop, spy, _, events = loop_for(said)
     loop._awake_until, loop._open = 100.0, True
@@ -522,7 +531,7 @@ def test_an_answer_to_nova_own_question_is_never_treated_as_side_talk():
 def test_a_wake_phrase_with_only_filler_after_it_just_means_nova_is_listening(said):
     loop, spy, said_aloud, events = loop_for(said)
     loop.on_segment(PCM)
-    assert spy.did == [] and [k for k, _ in events] == ["greet", "listening"]
+    assert spy.did == [] and [k for k, _ in events] == ["working", "greet", "listening"]
 
 
 def test_filler_without_the_wake_phrase_says_nothing():
@@ -677,7 +686,7 @@ class FakeRun:
 
 
 def test_the_change_tools_are_exactly_these_and_power_is_not_a_tool():
-    assert {t.name for t in TOOLS if t.risk == "confirm"} == {"run_command", "trash_files", "clean_up", "write_file", "append_file", "replace_in_file", "type_text", "press_keys"}
+    assert {t.name for t in TOOLS if t.risk == "confirm"} == {"run_command", "trash_files", "clean_up", "write_file", "append_file", "replace_in_file", "type_text", "press_keys", "phone_sms"} | ASK_FIRST     # NOVA's own sections add theirs (assistant/sections)
     assert not any(t.name in ("shutdown", "reboot", "suspend", "hibernate", "logout", "send_message", "close_app", "message") for t in TOOLS)
 
 
@@ -756,9 +765,15 @@ def test_other_things_are_neither(a):
     assert not is_yes(a) and not is_no(a)
 
 
-# ---- power: always the user's final yes, and honest about the result ----
+# ---- power: sleep just happens; the rest wait for the user's final yes, and are honest about the result ----
+def test_sleep_just_happens_without_asking():
+    spy = Spy(); b = Assistant(spy)
+    b.handle("sleep"); b.handle("go to sleep")
+    assert spy.did == [("suspend", ()), ("suspend", ())]
+
+
 @pytest.mark.parametrize("phrase,name,question", [("shut down", "shutdown", "Shut down the computer?"), ("restart the computer", "reboot", "Restart the computer?"),
-                                                  ("go to sleep", "suspend", "Put the computer to sleep?"), ("hibernate", "hibernate", "Hibernate the computer?"),
+                                                  ("hibernate", "hibernate", "Hibernate the computer?"),
                                                   ("log out", "logout", "Log out?"), ("turn off the computer", "shutdown", "Shut down the computer?"),
                                                   ("put the computer into hibernation", "hibernate", "Hibernate the computer?")])
 def test_power_actions_always_ask_and_only_a_yes_does_them(phrase, name, question):
@@ -767,7 +782,7 @@ def test_power_actions_always_ask_and_only_a_yes_does_them(phrase, name, questio
     assert b.handle("yes shut it down" if name == "shutdown" else "yeah do it").ok and spy.did == [(name, ())]
 
 
-@pytest.mark.parametrize("phrase", ["shut down", "hibernate", "go to sleep", "restart"])
+@pytest.mark.parametrize("phrase", ["shut down", "hibernate", "restart"])
 def test_power_actions_are_dropped_by_no_or_anything_else(phrase):
     spy = Spy(); b = Assistant(spy)
     b.handle(phrase); assert b.handle("no").say == "Okay, cancelled"

@@ -117,3 +117,52 @@ def test_too_many_wrong_passwords_lock_the_screen_for_a_while():
         p.unlock("right")
     t[0] += 31
     assert p.unlock("right")["locked"] is False
+
+
+def test_add_switch_and_remove_profiles():
+    p = Profile(Settings(Database(":memory:")), lambda pw: "")
+    p.setup("Suraj", False)
+    assert p.profiles() == {"active": "Suraj", "profiles": [{"name": "Suraj", "lock": False}]}
+    p.add("Priti", True)
+    assert p.state()["name"] == "Priti" and not p.state()["locked"]
+    assert [x["name"] for x in p.profiles()["profiles"]] == ["Suraj", "Priti"]
+    p.switch("Suraj")
+    assert p.state()["name"] == "Suraj" and not p.state()["lockEnabled"]
+    p.switch("Priti")
+    assert p.state()["locked"]                      # a locked profile asks for the password after switching
+    p.unlock("pw")
+    p.remove("Suraj")
+    assert [x["name"] for x in p.profiles()["profiles"]] == ["Priti"]
+
+
+def test_profile_errors():
+    p = Profile(Settings(Database(":memory:")), lambda pw: "")
+    p.setup("Suraj", False)
+    for bad in (lambda: p.add("suraj", False), lambda: p.add("  ", False), lambda: p.switch("Nobody"),
+                lambda: p.remove("Suraj"), lambda: p.remove("Nobody")):
+        try:
+            bad()
+        except ApiError:
+            continue
+        raise AssertionError("expected ApiError")
+
+
+def test_rename_keeps_the_profile_list_in_step():
+    p = Profile(Settings(Database(":memory:")), lambda pw: "")
+    p.setup("Suraj", False)
+    p.add("Priti", False)
+    p.update(name="Priti S")
+    assert [x["name"] for x in p.profiles()["profiles"]] == ["Suraj", "Priti S"]
+
+
+def test_login_as_another_profile_needs_the_password():
+    seen = []
+    p = Profile(Settings(Database(":memory:")), lambda pw: seen.append(pw) or ("" if pw == "ok" else "That didn't work - the admin password was wrong."))
+    p.setup("Suraj", True)
+    p.add("Priti", False)
+    p.switch("Suraj")
+    p.lock()
+    with pytest.raises(ApiError):
+        p.unlock("wrong", "Priti")
+    assert p.state()["name"] == "Suraj" and p.state()["locked"]       # a wrong password changes nothing
+    assert p.unlock("ok", "Priti")["name"] == "Priti" and not p.state()["locked"]

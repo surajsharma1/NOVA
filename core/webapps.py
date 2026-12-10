@@ -79,6 +79,19 @@ def needs_system_browser(url: str) -> bool:
     return parts.scheme == "https" and (parts.hostname or "").lower() == "accounts.google.com"
 
 
+def popup_action(target: str, page_url: str, app_url: str, free: bool):
+    """What a pop-up window (window.open) heading for `target` should do: ("allow", "") for the blank starting page, ("external", url) to open `url` in the
+    user's real browser, ("here", target) to load it in the app's own page. Google sign-in sends the SITE itself to the browser (the pop-up could not
+    hand its result back to an embedded page, and Google refuses embedded windows); the browser then runs the whole sign-in on the real site."""
+    if not target or target == "about:blank":
+        return "allow", ""
+    if needs_system_browser(target):
+        return "external", target  # FIX: pass the actual Google URL, not page_url/app_url
+    if navigation_allowed(app_url, target, free):
+        return "here", target
+    return ("external", target) if target.startswith("https://") else ("drop", "")
+
+
 def resolve_address(app_url: str, free: bool, text: str) -> str:
     """What the address bar's text means for this app: a web address to load, or "" if it is empty/unusable. Anything that is not an address
     ("capital of france") is a DuckDuckGo search, but only in the free Browser tab; a site's own app only goes to addresses inside that site."""
@@ -213,3 +226,18 @@ def compose_url(provider: str, to: str = "", subject: str = "", body: str = "") 
     if provider == "outlook":
         return f"https://outlook.live.com/mail/0/deeplink/compose?to={q(to)}&subject={q(subject)}&body={q(body)}"
     raise WebAppError("I can write e-mails in Gmail or Outlook")
+
+
+def context_menu_plan(link: str, image: str, selection: str, editable: bool) -> list:
+    """Which right-click entries a page gets, in order ("-" is a separator): link actions first, then image, text, and the page's own navigation."""
+    plan: list = []
+    if link:
+        plan += ["open_link_here", "open_link_browser", "copy_link", "-"]
+    if image:
+        plan += ["copy_image_address", "open_image_browser", "save_image", "-"]
+    if selection:
+        plan += ["copy", "search_selection", "-"]
+    if editable:
+        plan += ["cut", "paste", "select_all", "-"]
+    plan += ["back", "forward", "reload", "-", "copy_page_url", "open_page_browser", "save_page", "view_source"]
+    return plan

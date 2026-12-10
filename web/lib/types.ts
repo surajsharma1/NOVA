@@ -27,7 +27,7 @@ export type MeetingSession = {
   noteId?: number | null; exportPath?: string; agenda?: string; context?: string;
 };
 
-export type AppSettings = { editor_cmd: string; terminal_cmd: string; start_in_tray: boolean; launcher: string; stealth: boolean; recordings_dir: string; recordings_dir_custom: boolean; mic_source: string };
+export type AppSettings = { editor_cmd: string; terminal_cmd: string; start_in_tray: boolean; launcher: string; stealth: boolean; recordings_dir: string; recordings_dir_custom: boolean; mic_source: string; speech_languages: "en,hi" | "en" | "hi"; owner_voice_only: boolean; voice_language: "en" | "hi"; voice_speaker: number; performance: "efficient" | "full"; theme_source: "system" | "nova"; assistant_brain: "nova" | "provider"; assistant_cloud: boolean; listen_always: boolean };
 
 export type RecState = { status: "idle" | "starting" | "recording" | "finishing" | "failed"; recordingId: number | null; message: string };
 export type Recording = {
@@ -42,7 +42,7 @@ export type VaultKind = "nova" | "cryfs";
 export type VaultStatus = { id: string; name: string; kind: VaultKind; installed: boolean; exists: boolean; mounted: boolean; waitSeconds: number; state: VaultState; error: string; notice: string; vault: string; mount: string; installHint?: string };
 export type VaultItem = { name: string; dir: boolean; size: number; mtime: number; kind: "folder" | "image" | "text" | "other" };
 export type VaultListing = { path: string; parent: string | null; items: VaultItem[]; truncated: boolean; total: number };
-export type VaultPreview = { name: string; size: number; mtime?: number; kind: "text" | "image" | "none"; text?: string; dataUrl?: string; truncated?: boolean; reason?: string };
+export type VaultPreview = { name: string; size: number; mtime?: number; kind: "text" | "image" | "video" | "audio" | "pdf" | "none"; text?: string; dataUrl?: string; url?: string; truncated?: boolean; reason?: string };
 export type VaultImportResult = VaultListing & { added: number; skipped: number; errors: string[] };
 export type VaultExportResult = { exported: number; errors: string[]; folder: string };
 
@@ -117,3 +117,35 @@ export type Recipe = { id: string; name: string; icon: string; about: string; ne
 
 export type LibTrack = { id: string; title: string; artist: string; album: string; length: number; folder: string; root: string; ext: string };
 export type Library = { roots: string[]; tracks: LibTrack[]; scanning: boolean; indexed: number; truncated: boolean; error: string };
+
+/** One thing the assistant did while answering (a tool it ran, which brain chose it, an action waiting for a yes), shown as a collapsible trace. */
+export type NovaStep = { id: number; kind: "tool" | "think" | "approval"; name: string; label: string; args: Record<string, string>; status: "running" | "ok" | "failed" | "waiting"; text: string; ms: number };
+/** An e-mail waiting for the user's yes, as fields they can still change. */
+export type NovaDraft = { tool: "send_email" | "reply_email"; question: string; fields: Record<string, string> };
+export type NovaMessage = { role: "user" | "assistant"; text: string; ok: boolean; at?: number; steps?: NovaStep[]; draft?: NovaDraft | null };
+export type NovaState = { confirm: boolean; busy: boolean };
+export type NovaPoll = { status: "running" | "done" | "unknown"; ok?: boolean; say?: string; confirm?: boolean; steps?: NovaStep[]; draft?: NovaDraft | null };
+
+/* ---- Mail (Gmail client) ---- */
+export type MailProvider = "google" | "microsoft";
+export type MailAccount = { id: MailProvider; name: string; configured: boolean; connected: boolean; email: string; needsSecret: boolean; needsReconnect: boolean };
+export type MailLabel = { id: string; name: string; kind: "folder" | "category" | "label"; color: string };
+export type MailCount = { unread: number; total: number };
+export type MailRow = {
+  id: string; threadId: string; count: number; from: string; subject: string; snippet: string; date: string; unread: boolean; starred: boolean;
+  important: boolean; labels: string[]; ids: string[]; isDraft?: boolean; draftId?: string;
+};
+export type MailPage = { threads: MailRow[]; next: string; estimate: number };
+export type MailAttachment = { id: string; partId: string; filename: string; mimeType: string; size: number; contentId: string; inline: boolean };
+export type MailMessage = {
+  id: string; threadId: string; from: string; to: string; cc: string; bcc: string; replyTo: string; subject: string; snippet: string; date: string; dateHeader: string;
+  unread: boolean; starred: boolean; important: boolean; labels: string[]; messageId: string; inReplyTo: string; references: string; text: string; html: string;
+  blockedImages: number; attachments: MailAttachment[]; unsubscribe: { url: string; mailto: string };
+};
+export type MailThread = { id: string; subject: string; messages: MailMessage[] };
+export type MailKeep = { messageId: string; attachmentId: string; partId: string; filename: string; mimeType: string; size: number };
+export type MailDraft = {
+  to: string; cc: string; bcc: string; subject: string; body: string; threadId: string; inReplyTo: string; references: string;
+  attachments: { path: string }[]; keep: MailKeep[]; draftId?: string;
+};
+export type MailAction = "archive" | "unarchive" | "spam" | "notSpam" | "star" | "unstar" | "important" | "read" | "unread" | "trash" | "untrash" | "delete";

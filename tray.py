@@ -17,7 +17,8 @@ def available() -> bool:
 
 class Tray(QSystemTrayIcon):
     def __init__(self, window, listening=None):
-        """listening: optional (initial: bool, on_toggle: callable(bool)) adds a checkable 'Hey Nova' switch to the menu."""
+        """listening: optional (always_on: bool, on_toggle: callable(bool), talk: callable()) adds "Talk to Nova" (open the microphone now) and a
+        checkable "Always listen for Hey Nova" switch (off: the microphone is only open when asked)."""
         super().__init__(app_icon(), window)
         self.setToolTip("NOVA")
         self._menu = QMenu()
@@ -26,8 +27,11 @@ class Tray(QSystemTrayIcon):
         quit_a.triggered.connect(window.quit_app)
         self._menu.addAction(open_a)
         if listening:
-            initial, on_toggle = listening
-            self._listen_a = QAction('Listen for "Hey Nova"', self._menu)
+            initial, on_toggle, talk = listening
+            talk_a = QAction("Talk to Nova", self._menu)
+            talk_a.triggered.connect(lambda *_: talk())
+            self._menu.addAction(talk_a)
+            self._listen_a = QAction('Always listen for "Hey Nova"', self._menu)
             self._listen_a.setCheckable(True)
             self._listen_a.setChecked(initial)
             self._listen_a.toggled.connect(on_toggle)

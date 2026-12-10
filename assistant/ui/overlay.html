@@ -9,17 +9,20 @@
   --c1: #2c3fb8; --c2: #6a2b94; --c3: #8d1f3b; }              /* the bar's three colours; they shift with the state */
 * { box-sizing: border-box; margin: 0; }
 html, body { background: transparent; overflow: hidden; font-family: var(--font); color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; }
-body { padding: 10px; }
-.shell { position: relative; width: 440px; border-radius: 32px; overflow: hidden; background: #07070b; border: 1px solid rgba(255,255,255,.17);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.34), 0 18px 44px -10px rgba(0,0,0,.85), 0 0 46px -12px var(--c2);
+body { padding: 12px; }                                        /* = PAD in overlay.py: the page area under the card uses the same inset */
+body.joined { padding-bottom: 0; }                             /* a page is open under the card: no gap between them */
+.shell { position: relative; width: 100%; border-radius: 32px; overflow: hidden; background: #07070b; border: 1px solid rgba(255,255,255,.17);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.34), 0 5px 12px -5px rgba(0,0,0,.75), 0 0 14px -6px var(--c2);       /* all inside the 12px margin: nothing is cut off by the window edge */
   opacity: 0; transform: translateY(-14px) scale(.955); transform-origin: 50% 0;
   transition: opacity .30s ease, transform .52s cubic-bezier(.2,1.15,.3,1), border-radius .45s cubic-bezier(.2,.9,.3,1), box-shadow .6s ease; }
 .shell.in { opacity: 1; transform: none; }
 .shell.out { opacity: 0; transform: translateY(-8px) scale(.975); transition: opacity .22s ease, transform .26s ease; }
 .shell.open { border-radius: 28px; }
+.shell.joined { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.34), 0 -3px 12px -6px var(--c2); }
 
 /* ---- the bar ---- */
-.bar { position: relative; height: 62px; display: flex; align-items: center; gap: 12px; padding: 0 12px 0 14px; cursor: grab;
+.bar { position: relative; min-height: 62px; display: flex; align-items: center; gap: 12px; padding: 9px 12px 9px 14px; cursor: grab;
   background: linear-gradient(90deg, var(--c1), var(--c2) 48%, var(--c3)); background-size: 125% 100%; animation: drift 9s ease-in-out infinite alternate;
   transition: --c1 .6s; }
 .bar::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(255,255,255,.26), rgba(255,255,255,.04) 52%, rgba(0,0,0,.18)); }
@@ -30,7 +33,8 @@ body { padding: 10px; }
 .css-orb { display: none; position: absolute; inset: 2px; border-radius: 50%; background: conic-gradient(from 0deg, #7c5cff, #40c7f2, #c77dff, #7c5cff); animation: spin 5s linear infinite; }
 .no-gl #orb { display: none; } .no-gl .css-orb { display: block; }
 @keyframes spin { to { transform: rotate(360deg); } }
-#said { position: relative; flex: 1; min-width: 0; font-size: 17px; font-weight: 500; letter-spacing: .005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+#said { position: relative; flex: 1; min-width: 0; font-size: 16.5px; line-height: 1.3; font-weight: 500; letter-spacing: .005em; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;                   /* a long question wraps onto a second line instead of being cut off */
   text-shadow: 0 1px 8px rgba(0,0,0,.25); transition: opacity .2s ease, transform .3s ease; }
 #said.swap { opacity: 0; transform: translateY(5px); }
 #said.dim { color: var(--muted); font-weight: 400; }
@@ -62,11 +66,22 @@ body { padding: 10px; }
 .body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .46s cubic-bezier(.2,.9,.3,1); background: linear-gradient(180deg, #101018, #08080c); }
 .open .body { grid-template-rows: 1fr; }
 .inner { overflow: hidden; min-height: 0; }
-#answer { max-height: 300px; overflow-y: auto; padding: 16px 20px 18px; font-size: 15.5px; line-height: 1.58; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+#answer { max-height: var(--max-answer, 320px); overflow-y: auto; padding: 16px 20px 18px; font-size: 15.5px; line-height: 1.6; overflow-wrap: anywhere; user-select: text;
   scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.22) transparent; opacity: 0; transform: translateY(6px); transition: opacity .3s ease .12s, transform .4s ease .1s; }
 .open #answer { opacity: 1; transform: none; }
 #answer.err { color: #ffc2c9; }
-#answer::first-line { color: #fff; }
+#answer p { margin: 0 0 8px; } #answer p:last-child, #answer .li:last-child { margin-bottom: 0; }
+#answer strong { font-weight: 650; color: #fff; }
+#answer .li { display: flex; gap: 11px; align-items: baseline; margin: 0 0 9px; }
+#answer .li .n { flex: none; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; display: inline-grid; place-items: center; font-size: 12px; font-weight: 650;
+  color: #d9ccff; background: rgba(124,92,255,.22); border: 1px solid rgba(160,130,255,.35); transform: translateY(-1px); }
+#answer .li .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #9b86ff; transform: translateY(-3px); margin: 0 8px 0 7px; }
+#answer .li span:last-child { flex: 1; min-width: 0; }
+#answer kbd { display: inline-block; padding: 1px 7px 2px; margin: 0 1px; border-radius: 7px; font: 600 12.5px/1.45 ui-monospace, "JetBrains Mono", "Noto Sans Mono", monospace; color: #f1ecff;
+  background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.07)); border: 1px solid rgba(255,255,255,.22); border-bottom-width: 2px; box-shadow: 0 1px 0 rgba(0,0,0,.4); white-space: nowrap; }
+#answer .plus { color: var(--muted); margin: 0 1px; font-size: 12px; }
+#answer.typing::after { content: "▍"; margin-left: 1px; opacity: .8; animation: caret .8s steps(2) infinite; }
+@keyframes caret { 50% { opacity: 0; } }
 .body::before { content: ""; grid-row: 1; display: none; }
 /* typing is for testing only: press "/" */
 #form { display: none; padding: 0 14px 14px; gap: 8px; } #form.show { display: flex; }
@@ -89,7 +104,8 @@ html.still *, html.still *::before, html.still *::after { transition: none !impo
 </div>
 <script>
 "use strict";
-const cmd = (name, params) => console.log("@@nova-cmd " + JSON.stringify({ name, ...params }));
+const framed = window.parent !== window;                         // hosted in the web demo's iframe instead of NOVA's own window
+const cmd = (name, params) => { console.log("@@nova-cmd " + JSON.stringify({ name, ...params })); if (framed) parent.postMessage({ nova: { name, ...params } }, "*"); };
 
 // ---- the orb ------------------------------------------------------------------------------------------------------------
 const STATES = {
@@ -204,11 +220,14 @@ requestAnimationFrame(frame);
 // ---- the bar + the single conversation box ------------------------------------------------------------------------------
 const $ = id => document.getElementById(id), saidEl = $("said"), answerEl = $("answer");
 const LABELS = { idle: "Say “Hey Nova”", listening: "Listening", thinking: "", speaking: "", error: "", failed: "Voice is off" };
-let question = "", reported = 0, pendingFrame = 0;
-function report() {
+const PAD = 12, BASE_W = 460, WIDE_W = 580, WIDE_CHARS = 240, BAR_H = 62, MIN_ANSWER = 160, JOINED_ANSWER = 200;
+let question = "", reportedH = 0, reportedW = 0, pendingFrame = 0, maxAnswer = 320;
+function report() {                                                // the window follows the card: its height, and the width the content wants
   pendingFrame = 0;
-  const h = Math.ceil(shell.getBoundingClientRect().height) + 20;
-  if (h !== reported) { reported = h; cmd("size", { h }); }
+  const joined = document.body.classList.contains("joined");
+  const h = Math.ceil(shell.getBoundingClientRect().height) + PAD + (joined ? 0 : PAD);
+  const w = shell.classList.contains("open") && answerEl.textContent.length > WIDE_CHARS ? WIDE_W : BASE_W;
+  if (h !== reportedH || w !== reportedW) { reportedH = h; reportedW = w; cmd("size", { h, w }); }
 }
 const queueReport = () => { if (!pendingFrame) pendingFrame = requestAnimationFrame(report); };
 new ResizeObserver(queueReport).observe(shell);                // the window follows the box while it grows and shrinks
@@ -218,9 +237,49 @@ function setSaid(text, { dim = false, dots = false } = {}) {
   if (saidEl.textContent === text) { saidEl.className = (dim ? "dim " : "") + (dots ? "dots" : ""); return; }
   saidEl.classList.add("swap"); setTimeout(apply, 140);
 }
+// ---- answer formatting: steps, bold and keyboard shortcuts (written as Ctrl+W, or {Ctrl}+{W}, [Alt+F4]) become tidy key caps ------------------
+const NAMED = "(?:Ctrl|Control|Alt|Shift|Super|Meta|Cmd|Command|Win|Tab|Esc|Escape|Enter|Return|Space|Delete|Del|Backspace|F\\d{1,2})";
+const KEY = `(?:${NAMED}|[A-Z0-9])`;
+const COMBO = new RegExp(`[\\[{<]?${KEY}[\\]}>]?(?:[ \\t]*\\+[ \\t]*[\\[{<]?${KEY}[\\]}>]?)+(?![\\w+])`, "g");
+const LONE = new RegExp(`[\\[{<]\\s*(${NAMED})\\s*[\\]}>]`, "g");
+const NAMED_END = new RegExp(`^${NAMED}$`);
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const cap = k => `<kbd>${esc(k)}</kbd>`;
+function inline(raw) {
+  let s = raw.replace(COMBO, m => {
+    const keys = m.replace(/[\[\]{}<>]/g, "").split(/\s*\+\s*/);
+    return keys.some(k => NAMED_END.test(k)) ? "\u0001" + keys.join("\u0002") + "\u0003" : m;
+  }).replace(LONE, "\u0001$1\u0003");
+  s = esc(s).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  return s.replace(/\u0001([^\u0003]*)\u0003/g, (_, ks) => ks.split("\u0002").map(cap).join('<span class="plus">+</span>'));
+}
+function fmt(text) {
+  return String(text).split("\n").map(l => l.trim()).filter(Boolean).map(l => {
+    let m = l.match(/^(\d+)[.)]\s+(.*)$/);
+    if (m) return `<div class="li"><span class="n">${m[1]}</span><span>${inline(m[2])}</span></div>`;
+    m = l.match(/^[-•*]\s+(.*)$/);
+    if (m) return `<div class="li"><span class="dot"></span><span>${inline(m[1])}</span></div>`;
+    return `<p>${inline(l)}</p>`;
+  }).join("");
+}
+let typer = 0;
+const WORD_MS = 60, LONG_WORD_MS = 30, LONG_ANSWER_WORDS = 60;      // the answer appears word by word, like typing; long ones go faster
 function setAnswer(text, kind) {
+  clearInterval(typer); answerEl.classList.remove("typing");
   if (!text) { shell.classList.remove("open"); setTimeout(() => { if (!shell.classList.contains("open")) answerEl.textContent = ""; }, 480); return; }
-  answerEl.textContent = text; answerEl.className = kind === "err" ? "err" : ""; answerEl.scrollTop = 0; shell.classList.add("open");
+  answerEl.innerHTML = fmt(text); answerEl.className = kind === "err" ? "err" : ""; answerEl.scrollTop = 0; shell.classList.add("open");
+}
+function typeAnswer(text, kind) {
+  const words = text.match(/\S+\s*/g) || [text];      // words keep their trailing whitespace, line breaks included, so steps stay on their own lines
+  const still = document.documentElement.classList.contains("still") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (kind === "err" || still || words.length < 2) return setAnswer(text, kind);
+  setAnswer(words[0], kind); answerEl.classList.add("typing");
+  let shown = 1;
+  typer = setInterval(() => {
+    answerEl.innerHTML = fmt(words.slice(0, ++shown).join(""));
+    answerEl.scrollTop = answerEl.scrollHeight;
+    if (shown >= words.length) { clearInterval(typer); answerEl.classList.remove("typing"); }
+  }, words.length > LONG_ANSWER_WORDS ? LONG_WORD_MS : WORD_MS);
 }
 const nova = window.nova = {
   set(s, label) {
@@ -229,14 +288,23 @@ const nova = window.nova = {
     if (state === "idle") { question = ""; setAnswer(""); setSaid(LABELS.idle, { dim: true }); }
     else if (state === "listening") { if (!question) setSaid("Listening", { dim: true, dots: true }); }
     else if (state === "failed") { setSaid(label || LABELS.failed, { dim: true }); }
-    else if (state === "thinking") { setSaid(question || "Working on it", { dots: !question }); }
+    else if (state === "thinking") { setSaid(label || question || "Working on it", { dots: !!label || !question }); }
   },
   turn(role, text) {
     if (role === "you") { question = text; setAnswer(""); setSaid(text); }                       // a new question replaces the old exchange: nothing stacks
-    else { if (!question) setSaid("Listening", { dim: true, dots: true }); setAnswer(text, role); }
+    else { if (!question) setSaid("Listening", { dim: true, dots: true }); typeAnswer(text, role); }
   },
   level(x) { levelTarget = Math.max(0, Math.min(1, x * 1.4)); },
   clear() { question = ""; setAnswer(""); setSaid(LABELS.idle, { dim: true }); },
+  joined(on) {                                                    // a page opened (or closed) right under the card
+    shell.classList.toggle("joined", !!on); document.body.classList.toggle("joined", !!on);
+    document.documentElement.style.setProperty("--max-answer", (on ? JOINED_ANSWER : maxAnswer) + "px"); queueReport();
+  },
+  limits(px) {                                                    // the tallest window the screen allows: a long answer may use all but the bar and margins
+    maxAnswer = Math.max(MIN_ANSWER, Math.round(px) - BAR_H - 2 * PAD - 8);
+    if (!document.body.classList.contains("joined")) document.documentElement.style.setProperty("--max-answer", maxAnswer + "px");
+    queueReport();
+  },
   show() { shell.classList.remove("out"); shell.classList.add("in"); queueReport(); },
   hide() { shell.classList.remove("in"); shell.classList.add("out"); },
 };
@@ -246,7 +314,15 @@ addEventListener("keydown", e => {
   if (e.key === "/" && document.activeElement !== $("box")) { e.preventDefault(); $("form").classList.add("show"); $("box").focus(); shell.classList.add("open"); }
   else if (e.key === "Escape") { if ($("form").classList.contains("show")) { $("form").classList.remove("show"); if (!answerEl.textContent) shell.classList.remove("open"); } else cmd("close", {}); }
 });
-$("bar").addEventListener("mousedown", e => { if (e.button === 0 && !e.target.closest(".mic")) cmd("drag", {}); });
+$("bar").addEventListener("mousedown", e => {
+  if (e.button !== 0 || e.target.closest(".mic")) return;
+  cmd("drag", {});
+  if (!framed) return;                                          // in the web demo the page moves the frame: report how far the mouse went
+  let x = e.screenX, y = e.screenY;
+  const move = ev => { cmd("move", { dx: ev.screenX - x, dy: ev.screenY - y }); x = ev.screenX; y = ev.screenY; };
+  const up = () => { removeEventListener("mousemove", move); removeEventListener("mouseup", up); };
+  addEventListener("mousemove", move); addEventListener("mouseup", up);
+});
 addEventListener("load", () => { nova.set("idle"); setTimeout(() => nova.show(), 30); setTimeout(queueReport, 80); });
 
 // Preview without NOVA:  overlay.html?demo=listening|thinking|speaking|answer|long|greet|error
@@ -257,6 +333,8 @@ if (demo) addEventListener("load", () => {
   if (demo === "answer") { nova.set("listening"); nova.turn("you", Q); nova.set("speaking"); nova.turn("nova", "The capital of France is Paris."); }
   else if (demo === "long") { nova.set("listening"); nova.turn("you", "which apps are open and how full is my disk"); nova.set("speaking");
     nova.turn("nova", "You have Visual Studio Code, Google Chrome and Teams open, and you are in Visual Studio Code. Your main disk is 48 percent full with about 130 gigabytes free, so there is nothing to worry about. The biggest folder in Documents is LWM Mobile at 11 gigabytes if you ever want to free some space."); }
+  else if (demo === "steps") { nova.set("listening"); nova.turn("you", "how do I close a tab"); nova.set("speaking");
+    nova.turn("nova", "Closing a tab is quick:\n1. Press {Ctrl}+{W} to close the current tab.\n2. Press Ctrl+Shift+T to bring it back.\n3. Or use [Alt+F4] to close the whole window."); }
   else if (demo === "greet") { nova.set("listening"); nova.turn("nova", "Good evening. How can I help you today?"); nova.set("speaking"); }
   else if (demo === "thinking") { nova.set("listening"); nova.turn("you", "open Teams and message Tarun"); nova.set("thinking"); }
   else if (demo === "error") { nova.set("listening"); nova.turn("you", "open flibbertigibbet"); nova.set("error"); nova.turn("err", "I couldn’t find an app called flibbertigibbet"); }

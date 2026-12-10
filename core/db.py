@@ -120,6 +120,17 @@ class Database:
                 self._conn.rollback()
                 raise
 
+    def execute_returning(self, sql, params=()) -> list:
+        """Run a write that ends in RETURNING and give back the affected rows, all in one atomic step (so two callers can never claim the same row)."""
+        with self._lock:
+            try:
+                rows = [dict(r) for r in self._conn.execute(sql, params).fetchall()]
+                self._conn.commit()
+                return rows
+            except sqlite3.Error:
+                self._conn.rollback()
+                raise
+
     def query(self, sql, params=()) -> list:
         with self._lock:
             return [dict(r) for r in self._conn.execute(sql, params).fetchall()]

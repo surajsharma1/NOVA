@@ -139,3 +139,13 @@ def test_address_bar_text_is_an_address_a_search_or_nothing():
     for bad in ("javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "http://insecure.example.com", "about:blank"):
         assert not r("https://duckduckgo.com/", False, bad) or r("https://duckduckgo.com/", False, bad).startswith("https://")
         assert r(app, False, bad) in ("",) or r(app, False, bad).startswith("https://")
+
+
+def test_context_menu_plan_offers_link_actions_and_page_navigation():
+    from core.webapps import context_menu_plan
+    plan = context_menu_plan("https://a.test/x", "", "", False)
+    assert plan[:3] == ["open_link_here", "open_link_browser", "copy_link"]
+    assert {"back", "forward", "reload", "copy_page_url", "open_page_browser"} <= set(plan)
+    plain = context_menu_plan("", "", "", False)
+    assert "copy_link" not in plain and plain[0] == "back"
+    assert "copy" in context_menu_plan("", "", "hello", False) and "paste" in context_menu_plan("", "", "", True)

@@ -16,6 +16,7 @@ const gb = (n: number) => `${(n / 1e9).toFixed(n > 1e11 ? 0 : 1)} GB`;
 
 const rise = { hidden: { opacity: 0, y: 22 }, show: (i: number) => ({ opacity: 1, y: 0, transition: { delay: 0.12 + i * 0.07, type: "spring" as const, stiffness: 240, damping: 26 } }) };
 
+
 function Card({ i, title, to, tag, children, className = "" }: { i: number; title: string; to: string; tag?: ReactNode; children: ReactNode; className?: string }) {
   const router = useRouter();
   return (
@@ -24,7 +25,7 @@ function Card({ i, title, to, tag, children, className = "" }: { i: number; titl
       <div className="mb-3 flex items-center gap-2">
         <h2 className="flex-1 text-[15px] font-semibold">{title}</h2>
         {tag}
-        <button onClick={() => router.push(to)} className="cursor-pointer rounded-full px-2.5 py-1 text-[12px] text-muted opacity-0 transition-opacity hover:bg-white/10 hover:text-ink group-hover:opacity-100 focus-visible:opacity-100">Open</button>
+        <button onClick={() => router.push(to)} className="cursor-pointer rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[12px] font-medium text-ink hover:bg-white/20">Open</button>
       </div>
       <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
     </motion.section>
@@ -86,15 +87,15 @@ export default function Dashboard() {
       <div className="mx-auto grid max-w-[1320px] grid-cols-4 gap-4">
         <motion.div custom={0} variants={rise} initial="hidden" animate="show" className="col-span-4 flex flex-wrap items-end gap-x-10 gap-y-3 py-2 lg:col-span-1">
           <div>
-            <p className="text-[14px] text-muted">{now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</p>
-            <div className="-ml-1 text-[104px] font-extralight leading-[0.95] tracking-tight [font-variant-numeric:tabular-nums]">{hh}<span className="animate-pulse text-accent">:</span>{mm}</div>
-            <h1 className="mt-2 text-[24px] font-semibold tracking-tight">{part()}{profile?.name ? `, ${profile.name}` : ""}.</h1>
-            <p className="text-[14px] text-muted">Everything local. Everything yours.</p>
+            <p className="hero-text text-[15px] font-medium text-white/90">{now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</p>
+            <div className="hero-text hero-clock -ml-1 text-[104px] font-light leading-[0.95] tracking-tight [font-variant-numeric:tabular-nums]">{hh}<span className="animate-pulse text-white">:</span>{mm}</div>
+            <h1 className="hero-text mt-2 text-[24px] font-bold tracking-tight">{part()}{profile?.name ? `, ${profile.name}` : ""}.</h1>
+            <p className="hero-text text-[14px] font-medium text-white/85">Everything local. Everything yours.</p>
           </div>
         </motion.div>
 
         <motion.div custom={1} variants={rise} initial="hidden" animate="show" className="col-span-4 flex flex-col justify-end gap-3 pb-2 lg:col-span-3">
-          <p className="text-[13px] text-muted">Quick actions</p>
+          <p className="hero-text text-[13px] font-semibold uppercase tracking-[.14em] text-white/85">Quick actions</p>
           <div className="flex flex-wrap gap-1">
             <Button kind="primary" onClick={newNote}>New note</Button>
             <Button kind="primary" onClick={startMeeting}>{meet ? "Open meeting" : "Start meeting"}</Button>

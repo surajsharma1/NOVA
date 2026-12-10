@@ -127,6 +127,7 @@ class LocalPlayer:
         # follow the system's default output: Bluetooth headsets connect and disconnect while NOVA is running
         self._devices = QMediaDevices(self._worker)
         self._combined = CombinedOutput()
+        self._all_outputs = False
         self._devices.audioOutputsChanged.connect(self._follow_default_output)
         self._follow_default_output()
         self._volume, self._error, self._skips = 1.0, "", 0
@@ -187,6 +188,9 @@ class LocalPlayer:
         elif name == "Volume":
             self._volume = min(max(float(value), 0.0), 1.0)
             self._out.setVolume(self._volume)
+        elif name == "AllOutputs":
+            self._all_outputs = bool(value)
+            self._follow_default_output()
         elif name == "Shuffle":
             q.set_shuffle(bool(value))
         elif name == "Loop" and value in LOOPS:
@@ -198,7 +202,7 @@ class LocalPlayer:
         by_id = {bytes(d.id()): d for d in self._devices.audioOutputs()}
         default = self._devices.defaultAudioOutput()
         # two or more Bluetooth devices connected: play to all of them through one combined sink
-        combined = self._combined.sync()
+        combined = self._combined.sync(self._all_outputs)
         wanted = wanted_output(bytes(default.id()), combined.encode() if combined else None, by_id)
         if output_to_switch_to(wanted, bytes(self._out.device().id())) is not None:
             self._out.setDevice(by_id.get(wanted, default))
@@ -273,7 +277,7 @@ class LocalPlayer:
         return {"online": True, "id": (t or {}).get("id", ""), "status": "Playing" if playing else "Paused" if paused or t else "Stopped",
                 "title": (t or {}).get("title", ""), "artist": (t or {}).get("artist", ""), "album": (t or {}).get("album", "") or (t or {}).get("folder", ""),
                 "length": length, "position": p.position() / 1000, "volume": self._volume, "shuffle": self._q.shuffle, "loop": self._q.loop,
-                "canSeek": bool(p.isSeekable()), "error": self._error}
+                "canSeek": bool(p.isSeekable()), "error": self._error, "allOutputs": self._all_outputs}
 
 
 def valid_command(name, value) -> bool:
@@ -282,4 +286,4 @@ def valid_command(name, value) -> bool:
     if name in ("PlayPause", "Pause", "Stop", "Next", "Previous"):
         return True
     return ((name == "Play" and (value is None or isinstance(value, str) and 0 < len(value) <= 40)) or (name == "SetPosition" and num and value >= 0)
-            or (name == "Volume" and num) or (name == "Shuffle" and isinstance(value, bool)) or (name == "Loop" and value in LOOPS))
+            or (name == "Volume" and num) or (name in ("Shuffle", "AllOutputs") and isinstance(value, bool)) or (name == "Loop" and value in LOOPS))

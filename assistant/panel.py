@@ -14,11 +14,12 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 from core.webapps import navigation_allowed, needs_system_browser
 from core.webapps_view import SYSTEM_BROWSER_NOTICE, browser_user_agent
 
-PANEL_HEIGHT = 380
-RADIUS = 18
-ZOOM = 0.85                      # a little smaller than normal: the window is narrow, so more of the answer fits
-HEADER_STYLE = """
-QWidget#tab { background: #08080c; border: 1px solid rgba(255,255,255,0.17); border-radius: 18px; }
+PANEL_HEIGHT = 440               # the tallest the page area opens (the overlay shrinks it to what the screen leaves)
+RADIUS = 28                      # the same as the conversation card above it, so the two read as one shape
+ZOOM = 0.8                       # a little under normal so a normal site layout fits the window width
+HEADER_STYLE = f"""
+QWidget#tab {{ background: #08080c; border: 1px solid rgba(255,255,255,0.17); border-top: 0;
+              border-bottom-left-radius: {RADIUS}px; border-bottom-right-radius: {RADIUS}px; }}
 """
 
 
@@ -31,12 +32,14 @@ def themed(url: str) -> str:
 
 
 class RoundedWidget(QWidget):
-    """Keeps its corners rounded (the window above it is a rounded pill) whatever size it is animated to."""
+    """Hangs off the bottom of the conversation card: square corners on top, where it meets the card, rounded ones below, whatever size it is
+    animated to."""
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         path = QPainterPath()
         path.addRoundedRect(self.rect().toRectF(), RADIUS, RADIUS)
-        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+        top = QRegion(0, 0, self.width(), min(self.height(), RADIUS * 2))
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()).united(top))
 
 
 class PageTab(QObject):
@@ -66,15 +69,18 @@ class PageTab(QObject):
 
         class Page(QWebEnginePage):
             def acceptNavigationRequest(self, url, nav_type, is_main_frame):
+                if is_main_frame and nav_type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked and url.scheme() == "https":
+                    tab._external(url.toString())             # the user clicked a link: it opens in their own browser, and the results stay here
+                    return False
                 if is_main_frame and needs_system_browser(url.toString()):
                     tab._external(url.toString())
                     QTimer.singleShot(0, lambda: self.setHtml(SYSTEM_BROWSER_NOTICE))     # see core/webapps_view.py: deferred, never inside the callback
                     return False
                 return not is_main_frame or navigation_allowed("https://x.invalid/", url.toString(), free=True)
 
-            def createWindow(self, _type):               # a link that wants a new window loads here instead
+            def createWindow(self, _type):               # a link that wants a new window (a click on it) opens in the user's own browser
                 popup = QWebEnginePage(self.profile(), self)
-                popup.urlChanged.connect(lambda u: (self.setUrl(u) if u.toString() not in ("", "about:blank") and navigation_allowed("https://x.invalid/", u.toString(), free=True) else None,
+                popup.urlChanged.connect(lambda u: (tab._external(u.toString()) if u.scheme() == "https" and u.toString() not in ("", "about:blank") else None,
                                                    popup.deleteLater() if u.toString() not in ("", "about:blank") else None))
                 return popup
 
@@ -90,7 +96,7 @@ class PageTab(QObject):
         self.view.setZoomFactor(ZOOM)
 
         column = QVBoxLayout(self.widget)
-        column.setContentsMargins(1, 1, 1, 1)         # just the page: no header, no buttons
+        column.setContentsMargins(1, 0, 1, 1)         # just the page: no header, no buttons
         column.setSpacing(0)
         column.addWidget(self.view, 1)
 
@@ -98,8 +104,15 @@ class PageTab(QObject):
         """Show `url` (https, public). False if it is not allowed."""
         if not navigation_allowed("https://x.invalid/", url, free=True):
             return False
+        from PySide6.QtWebEngineCore import QWebEnginePage
+        self.page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
         self.view.load(QUrl(themed(url)))
         return True
+
+    def discard(self) -> None:
+        """The window is gone: free the page that was showing (the next `load` starts a fresh one)."""
+        from PySide6.QtWebEngineCore import QWebEnginePage
+        self.page.setLifecycleState(QWebEnginePage.LifecycleState.Discarded)
 
     def shutdown(self) -> None:
         self.view.setPage(None)

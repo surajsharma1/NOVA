@@ -107,7 +107,8 @@ def test_fetch_model_checks_the_hash(tmp_path, monkeypatch):
     assert V.fetch_model(opener=lambda *a, **k: R(good)).read_bytes() == good
 
 
-def test_denoise_only_on_the_microphone(tmp_path):
+def test_denoise_only_on_the_microphone(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))                          # no RNNoise model installed here: the FFT filter is the fallback
     assert "-af" not in capture_cmd("sink.monitor")
     cmd = capture_cmd("mic", denoise=True)
     assert cmd[cmd.index("-af") + 1].startswith("highpass=") and "afftdn" in cmd[cmd.index("-af") + 1]

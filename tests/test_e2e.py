@@ -69,11 +69,11 @@ def test_restart_is_wired_and_safe():
 
 def test_every_page_opens_without_crashing_and_the_new_screens_work():
     r = run("tour")
-    expected = ["loaded", "Home", "Notes", "Projects", "Docker", "Workflows", "Meeting", "Music", "Storage", "Assistant", "Settings",
+    expected = ["loaded", "Home", "Notes", "Projects", "Docker", "Workflows", "Meeting", "Music", "Storage", "Mail", "Workspace", "Assistant", "Settings",
                 "docker-again", "docker-logs", "logs-closed", "docker-details", "wf", "wf-editor", "wf-add-step",
                 "notes-again", "note-open", "note-rendered", "style-panel", "style-serif", "style-applied", "toolbar-click", "toolbar-formats",
                 "projects-again", "project-form", "picker-open", "picker-chosen", "folder-filled",
-                "settings-appearance", "background-uploaded", "background-applied"]
+                "settings-appearance", "appearance-tab", "background-uploaded", "background-applied"]
     assert r["reached"] == expected, f"stopped after {r['reached'][-1:]}: {r}"
     assert not r["page_text_has_crash"] and r["errs"] == [], r
 

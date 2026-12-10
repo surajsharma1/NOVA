@@ -1,4 +1,4 @@
-"""Single-instance guard: a second launch forwards a command ("show" / "note") to the running one."""
+"""Single-instance guard: a second launch forwards a command ("show" / "note" / "wake") to the running one."""
 import os
 
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -19,7 +19,7 @@ def send(command: str, name: str = NAME) -> bool:
 
 
 def listen(handlers: dict, name: str = NAME) -> QLocalServer:
-    """handlers: {"show": fn, "note": fn}. Unknown commands are ignored."""
+    """handlers: {"show": fn, "note": fn, "wake": fn}. Unknown commands are ignored."""
     QLocalServer.removeServer(name)  # clear a stale socket from a crash
     server = QLocalServer()
     server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)  # only this user

@@ -1,14 +1,14 @@
 "use client";
 import { Range } from "@/components/Range";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { MusicTrackCarousel } from "@/components/MusicTrackCarousel";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MusicRecordWall } from "@/components/MusicRecordWall";
 import { Button } from "@/components/Button";
 import { Visualizer } from "@/components/Visualizer";
 import { FolderPicker } from "@/components/FolderPicker";
 import { LibraryList } from "@/components/music/LibraryList";
 import { useLocalPlayer } from "@/components/music/useLocalPlayer";
 import { useBluetooth } from "@/components/music/useBluetooth";
-import { Empty, Label, Page, Tag } from "@/components/ui";
+import { Empty, Label, Page, Tag, chip } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { mmss, useInterval } from "@/lib/hooks";
 import { useToast } from "@/lib/toast";
@@ -43,6 +43,8 @@ function dominant(dataUrl: string): Promise<string> {
 
 export default function MusicPage() {
   const toast = useToast();
+  const [allOut, setAllOut] = useState(false);
+  useEffect(() => { api<{ value: boolean }>("music.allOutputs.get").then((r) => setAllOut(r.value)).catch(() => {}); }, []);
   const [st, setSt] = useState<MusicState>({ online: false });
   const [fetchedAt, setFetchedAt] = useState(Date.now());
   const [, tick] = useState(0);
@@ -111,6 +113,10 @@ export default function MusicPage() {
   const shownArt = folder ? lart : art;
   const v = folder ? local.state : st;
   const run = folder ? local.act : cmd;
+  const shelfItems = useMemo(() => local.lib.tracks.map((t) => ({ key: t.id, id: t.id, title: t.title, artist: t.artist })), [local.lib.tracks]);
+  // system players often give no cover: borrow the one from the same song in the user's folder
+  const libArt = (() => { if (folder || shownArt || !st.title) return null; const n = st.title.toLowerCase().trim(); const m = local.lib.tracks.find((t) => t.title.toLowerCase().trim() === n); return m ? `nova://art/${m.id}` : null; })();
+  const cover = shownArt ?? libArt ?? "";
   const playing = v.online && v.status === "Playing";
   useInterval(async () => {
     try {
@@ -134,16 +140,19 @@ export default function MusicPage() {
       <div className="flex gap-1.5" role="group" aria-label="Music source">
         {([["system", "Players"], ["folder", "My folder"]] as const).map(([m, l]) => (
           <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}
-            className={`cursor-pointer rounded-full border px-3 py-1 text-[12px] transition-colors ${mode === m ? "border-accent bg-accent/25" : "border-white/15 bg-white/[0.06] hover:bg-white/[0.12]"}`}>{l}</button>))}
+            className={chip(mode === m)}>{l}</button>))}
       </div>
       {!folder && players.length > 1 && (
         <div className="flex gap-1.5" role="group" aria-label="Music player">
           {players.map((p) => (
             <button key={p.bus} aria-pressed={p.selected} onClick={() => api("music.selectPlayer", { bus: p.bus }).then(() => { void poll(); loadPlayers(); }).catch(toast)}
-              className={`cursor-pointer rounded-full border px-3 py-1 text-[12px] transition-colors ${p.selected ? "border-accent bg-accent/25" : "border-white/15 bg-white/[0.06] hover:bg-white/[0.12]"}`}>{p.name}</button>
+              className={chip(p.selected)}>{p.name}</button>
           ))}
         </div>
       )}
+      <button onClick={() => { const next = !allOut; setAllOut(next); api("music.allOutputs.set", { value: next }).catch((e) => { setAllOut(!next); toast(e); }); }}
+        aria-pressed={allOut} title="Send sound to every connected output at once (built-in speakers, Bluetooth, USB, HDMI)"
+        className={chip(allOut)}>All outputs</button>
       {bluetooth.length > 0 && <Tag tone="accent">🎧 {bluetooth.map((d) => d.name).join(", ")}</Tag>}
       <Tag tone={playing ? "ok" : "muted"}>{!v.online ? "No player" : v.status}</Tag>
       {v.online && (
@@ -168,21 +177,17 @@ export default function MusicPage() {
       ) : folder && local.lib.tracks.length === 0 && local.lib.error ? (
         <Empty tone="error" title="Can’t open your music folder" action={<Button kind="primary" onClick={() => setPick(true)}>Add another folder…</Button>}>{local.lib.error}</Empty>
       ) : (
-        <div className="mx-auto flex h-full w-full max-w-5xl flex-col gap-3">
-        <MusicTrackCarousel track={v.title ? { key: `${v.title}|${v.artist}|${v.album}`, title: v.title, artist: v.artist ?? "", art: shownArt ?? "" } : null}
-          onNext={() => run("Next")} onPrev={() => run("Previous")} />
+        <div className="flex h-full w-full flex-col gap-3">
         <div className={`grid min-h-0 flex-1 gap-4 ${folder ? (panel ? "grid-cols-[300px_1fr_260px]" : "grid-cols-[300px_1fr]") : panel ? "grid-cols-[1fr_260px]" : "grid-cols-1"}`}>
           {folder && <LibraryList lib={local.lib} curId={local.curId} onPlay={(id) => void local.play(id)} onRescan={() => void local.rescan()} />}
-          <section className="glass flex min-h-0 flex-col overflow-hidden rounded-card">
-            <div className="relative min-h-[120px] flex-1">
-              <Visualizer levels={levels} real={real} playing={playing} prefs={prefs} color={color} art={shownArt} />
-              {prefs.style !== "vinyl" && prefs.style !== "orb" && prefs.showArt && shownArt && (
-                <img src={shownArt} alt="" className="absolute left-5 top-5 h-20 w-20 rounded-btn object-cover shadow-lg" />
-              )}
+          <section className="glass flex min-h-0 flex-col overflow-y-auto rounded-card">
+            <div className="relative shrink-0">
+              <div className="pointer-events-none absolute inset-0 opacity-40"><Visualizer levels={levels} real={real} playing={playing} prefs={prefs} color={color} art={null} /></div>
+              <MusicRecordWall art={cover} playing={playing} items={folder ? shelfItems : undefined} curKey={local.curId}
+                track={v.title ? { key: folder ? local.curId : `${v.title}|${v.artist}|${v.album}`, title: v.title, artist: v.artist ?? "", art: cover } : null}
+                onPlayItem={(it) => it.id && void local.play(it.id)} onNext={() => run("Next")} onPrev={() => run("Previous")} />
             </div>
             <div className="shrink-0 p-4">
-              <div className="truncate text-[20px] font-bold">{v.title || (folder ? "Pick a song" : "Nothing playing")}</div>
-              <div className="truncate text-muted">{[v.artist, v.album].filter(Boolean).join(" · ")}</div>
               <div className="mt-3 flex items-center gap-3">
                 <span className="w-12 text-right font-mono text-[12px] text-muted">{mmss(pos)}</span>
                 <Range min={0} max={Math.max(1, v.length ?? 1)} step={1} value={pos} disabled={!v.canSeek}
@@ -215,7 +220,7 @@ export default function MusicPage() {
                   <div className="flex flex-wrap gap-1.5">
                     {STYLES.map(([v, l]) => (
                       <button key={v} onClick={() => update({ style: v })} aria-pressed={prefs.style === v}
-                        className={`cursor-pointer rounded-full border px-3 py-1 text-[12px] transition-colors duration-150 ${prefs.style === v ? "border-accent bg-accent/25" : "border-white/15 bg-white/[0.06] hover:bg-white/[0.12]"}`}>{l}</button>
+                        className={chip(prefs.style === v)}>{l}</button>
                     ))}
                   </div>
                 </Label>

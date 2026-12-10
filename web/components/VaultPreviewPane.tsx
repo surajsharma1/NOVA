@@ -33,6 +33,9 @@ export function VaultPreviewPane({ items, preview, kind, onOpen }: { items: Vaul
         {item.dir && <p className="text-[#a39c88]">Double-click to open this folder.</p>}
         {!item.dir && !preview && <p className="text-[#a39c88]">Decrypting preview…</p>}
         {preview?.kind === "image" && <img src={preview.dataUrl} alt={preview.name} className="mx-auto max-h-full max-w-full object-contain" />}
+        {preview?.kind === "video" && <video key={preview.url} src={preview.url} controls playsInline className="mx-auto max-h-full max-w-full rounded-lg" />}
+        {preview?.kind === "audio" && <audio key={preview.url} src={preview.url} controls className="w-full" />}
+        {preview?.kind === "pdf" && <iframe key={preview.url} src={preview.url} title={preview.name} className="h-full min-h-[320px] w-full rounded-lg bg-white" />}
         {preview?.kind === "text" && <pre className="whitespace-pre-wrap break-words font-mono text-[12.5px] leading-relaxed">{preview.text}{preview.truncated ? "\n\n… (preview truncated)" : ""}</pre>}
         {preview?.kind === "none" && <p className="text-[#a39c88]">{preview.reason}</p>}
       </div>

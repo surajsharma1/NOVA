@@ -7,6 +7,7 @@ from types import MappingProxyType
 
 from assistant.calc import calculate, speak_number, words_to_digits
 from assistant.music import platform_for
+from assistant.section_intents import parse_section
 
 _EMPTY = MappingProxyType({})
 
@@ -22,18 +23,31 @@ def _intent(intent_name: str, text: str, /, **args) -> Intent:
     return Intent(intent_name, MappingProxyType(dict(args)), text)
 
 
-_FILLER = re.compile(r"^(?:please|can you|could you|would you|will you|i want you to|i want to|i need you to|go ahead and)\s+")
+_FILLER = re.compile(r"^(?:(?:ok|okay|hey|well|so|now|alright)\s+)?(?:please|can you|could you|would you|will you|i want you to|i want to|i need you to|go ahead and)\s+(?:do one thing\s+)?")
 _TRAILING = re.compile(r"\s+(?:please|for me|now|thanks|thank you)$")
 
 
 def normalize(text: str) -> str:
-    t = re.sub(r"[^\w\s.:/'-]", " ", text.lower())
+    t = re.sub(r"[^\w\s.:/'@+-]", " ", text.lower())          # "@" and "+" stay: they are part of an e-mail address
     t = re.sub(r"\s+", " ", t).strip(" .")
     while True:
         stripped = _TRAILING.sub("", _FILLER.sub("", t)).strip()
         if stripped == t:
             return t
         t = stripped
+
+
+_SINCE = re.compile(r"\b(?:last|past)\s+(?:(?P<n>\d+|an?)\s+)?(?P<u>day|week|month|year)s?\b")
+
+
+def mail_since(t: str) -> str:
+    """"…in the last 3 months" -> "3m" (Gmail's newer_than: d, m or y; weeks become days); "" when no period is given."""
+    m = _SINCE.search(words_to_digits(t))
+    if not m:
+        return ""
+    n = 1 if m.group("n") in (None, "a", "an") else int(m.group("n"))
+    unit = m.group("u")
+    return f"{n * 7}d" if unit == "week" else f"{n}{ {'day': 'd', 'month': 'm', 'year': 'y'}[unit] }" if n else ""
 
 
 def _percent(t: str):
@@ -68,10 +82,11 @@ _MESSAGE_PATTERNS = [re.compile(p + "$") for p in (
 )]
 
 
-_EMAIL_WHO = r"(?P<who>[a-z0-9][a-z0-9@.' -]*?)"
+_EMAIL_WHO = r"(?P<who>[a-z0-9][a-z0-9@.+_' -]*?)"
 _EMAIL_PROV = r"(?:\s+(?:on|in|using|via|with|through)\s+(?P<prov>gmail|outlook))?"
 _EMAIL_BODY = r"(?:\s+(?:saying|that says|that|about|regarding|to say|and say|with the message)\s+(?P<body>.+))?"
 _EMAIL_PATTERNS = [re.compile(p + "$") for p in (
+    rf"^(?!.*\bon\s+(?:teams|slack)\b)(?:write|compose|draft|send|create)\s+(?:a\s+|an\s+|new\s+)*(?:e-?mail|mail|message|msg)\s+(?:to\s+)(?=(?:gmail|outlook|e-?mail)\b|\S*@)(?:(?:gmail|outlook|e-?mail)\s*[-:]?\s*)?{_EMAIL_WHO}{_EMAIL_PROV}{_EMAIL_BODY}",
     rf"^(?:write|compose|draft|send|create|start|open)\s+(?:a\s+|an\s+|new\s+)*(?:(?:(?:gmail|outlook)\s+)?(?:e-?mail|mail)|gmail|outlook)\s+(?:to\s+){_EMAIL_WHO}{_EMAIL_PROV}{_EMAIL_BODY}",
     rf"^(?:e-?mail|mail)\s+{_EMAIL_WHO}{_EMAIL_PROV}{_EMAIL_BODY}",
 )]
@@ -90,6 +105,9 @@ def _original_tail(raw: str, body: str) -> str:
         if start >= 0 and [clean(t) for t in tokens[start:start + n]] == [clean(w) for w in words]:
             return " ".join(tokens[start:start + n])
     return body
+
+
+_NOT_A_CLICK = frozenset({"play", "pause", "next", "previous", "power", "volume", "mute", "unmute", "stop", "first", "top", "result"})   # media, system and search phrases have their own rules
 
 
 def parse(text: str) -> Intent:
@@ -158,8 +176,16 @@ def parse(text: str) -> Intent:
         return _intent("system_status", text)
 
     # --- screenshot / wifi ---
-    if re.fullmatch(r"(?:take (?:a )?screenshot|screenshot|capture (?:the )?screen|take a screen ?shot)", t):
-        return _intent("screenshot", text)
+    if re.search(r"\bscreen ?shots?\b", t) and re.match(r"^(?:open|show|view|see|display|bring up|pull up|find|get|go to)\b", t):
+        if re.search(r"\b(?:folder|directory|all)\b|\bscreen ?shots$", t) and not re.search(r"\b(?:last|latest|recent|just|new|previous)\b", t):
+            return _intent("open_screenshot", text, which="folder")
+        return _intent("open_screenshot", text, which="last")        # "open the screenshot you just saved"
+    if re.search(r"\b(?:screen ?shots?|screen ?grab|capture|snip)\b", t) and re.match(r"^(?:take|capture|grab|make|snap|get|do|snip)\b|^screen ?shot", t):
+        if re.search(r"\b(?:region|area|selection|part|section|selected|portion|rectangle|snip)\b|\bselect\b", t):
+            return _intent("screenshot", text, mode="region")
+        if re.search(r"\b(?:window|app|active)\b", t):
+            return _intent("screenshot", text, mode="window")
+        return _intent("screenshot", text, mode="full")
     m = re.fullmatch(r"(?:turn|switch)\s+(on|off)\s+(?:the\s+)?wi-?fi|(?:enable|disable)\s+(?:the\s+)?wi-?fi", t)
     if m:
         on = (m.group(1) == "on") if m.group(1) else t.startswith("enable")
@@ -179,6 +205,11 @@ def parse(text: str) -> Intent:
         return _intent("biggest_files", text)
     if re.search(r"\bwhat(?:'s| is)\s+(?:using|eating|hogging|slowing)(?: up| down)?\s+(?:my\s+|the\s+)?(?:cpu|memory|ram|computer|laptop|pc|system)\b|\btop processes\b", t):
         return _intent("top_processes", text)
+    # --- NOVA's own sections: notes, projects, docker, workflows, meeting, NOVA's player, theme, tasks (assistant/section_intents.py) ---
+    section = parse_section(t, text, _intent, _original_tail)
+    if section is not None:
+        return section
+
     m = (re.match(r"^(?:open|start|launch)\s+(?:a\s+|the\s+)?(?:konsole|terminal)\s+and\s+(?:run|execute)\s+(?P<cmd>.+)$", t)
          or re.match(r"^(?:in|using)\s+(?:a\s+|the\s+)?(?:konsole|terminal)\s+(?:run|execute)\s+(?P<cmd>.+)$", t)
          or re.match(r"^(?:run|execute)\s+(?:the\s+)?(?:command\s+)?(?P<cmd>.+)$", t))
@@ -209,6 +240,39 @@ def parse(text: str) -> Intent:
     if re.search(r"\b(?:my |the )?(?:ip address|ip)\b", t) and re.search(r"\bwhat|show|tell|check\b", t):
         return _intent("ip_address", text)
 
+    # --- calendar, mail, tasks, notes and reminders ("what's on my calendar", "any new email", "add a task…", "remember that…", "remind me in ten minutes to…") ---
+    asking = r"\b(?:what|what's|whats|show|read|tell|check|list|any|do i have|have i got|am i|when|how many)\b"
+    not_a_command = not re.match(r"^(?:open|launch|start|close|quit|go to|switch|add|create|new|delete|cancel|make|write|send|compose|draft)\b", t)
+    if re.match(r"^remind me\b", t):
+        return _intent("remind", text, text=text)
+    m = (re.match(r"^(?:add|create|make|put)\s+(?:a\s+)?(?:new\s+)?(?:task|to[- ]?do)(?:\s+(?:to|called|named|for|that says))?\s+(?P<title>.+)$", t)
+         or re.match(r"^(?:add|put)\s+(?P<title>.+?)\s+(?:to|on|in|onto)\s+(?:my\s+)?(?:tasks?|to[- ]?do(?:\s+list)?|task list)$", t))
+    if m:
+        return _intent("add_task", text, title=_original_tail(text, m.group("title").strip()))
+    m = re.match(r"^(?:remember|note|make a note|take a note|add a note|save a note)(?:\s+(?:that|to|down))?\s+(?P<text>.+)$", t)
+    if m:
+        return _intent("remember", text, text=_original_tail(text, m.group("text").strip()))
+    m = (re.match(r"^(?:recall|find (?:my )?notes?\s+(?:about|on))\s+(?P<q>.+)$", t)
+         or re.match(r"^what do i have (?:noted |saved |written )?(?:about|on)\s+(?P<q>.+)$", t)
+         or re.match(r"^(?:what|when|where|who|which)\b.*\b(?:did i|have i)\s+(?:note|noted|jot|jotted|remember)\b.*?(?:\b(?:about|on|regarding)\s+(?P<q>.+))?$", t))
+    if m:
+        return _intent("recall", text, query=(m.groupdict().get("q") or t).strip())
+    if not_a_command and re.search(r"\b(?:calendar|schedule|agenda|meetings?|appointments?|events?)\b", t) and re.search(rf"{asking}|\bmy (?:calendar|schedule|agenda)\b", t):
+        day = "tomorrow" if "tomorrow" in t else "week" if re.search(r"\bthis week\b|\bthe week\b", t) else "next" if re.search(r"\bnext\b", t) else "today"
+        return _intent("agenda", text, day=day)
+    if not_a_command and re.search(r"\b(?:new|unread)\s+(?:e-?mails?|mail|messages?)\b|\bcheck\s+(?:my\s+)?(?:e-?mails?|inbox|mail)\b|\bany(?:thing)?\s+new\s+(?:in\s+)?(?:my\s+)?(?:e-?mails?|inbox|mailbox)\b"
+                                  r"|\bread\s+(?:my\s+)?(?:e-?mails?|inbox)\b|\bdo i have (?:any )?(?:e-?mails?|mail)\b", t):
+        return _intent("unread_mail", text, since=mail_since(t))
+    if not_a_command and re.search(r"\b(?:tasks?\b(?!\s+(?:manager|bar|view|switcher))|to[- ]?do\s+list|to-?dos?)\b", t) and re.search(r"\b(?:what|what's|whats|show|read|tell me what|check|any|do i have|have i got|how many)\b|\bmy\b|^list\b", t):
+        return _intent("list_tasks", text)
+
+    # --- the screen: "where is the Save button", "what's on my screen" ---
+    if re.fullmatch(r"(?:what(?:'s| is) on (?:my |the )?screen|read (?:my |the )?screen(?: to me)?|what do you see(?: on (?:my |the )?screen)?)", t):
+        return _intent("read_screen", text)
+    m = re.fullmatch(r"where(?:'s| is| are)\s+(?:the\s+|my\s+)?(?P<t>[a-z0-9 .+-]{1,40}?)(?:\s+(?:button|menu|icon|option|tab|link|field|setting)(?:\s+on (?:the |my )?screen)?|\s+on (?:the |my )?screen)", t)
+    if m and len(m.group("t").split()) <= 4 and not re.search(r"\b(?:ip|address|nova|battery|time|date|disk)\b", m.group("t")):
+        return _intent("where_is", text, target=m.group("t").strip())
+
     # --- web ---
     m = re.match(r"^(?:search|google|look up|find)\s+(?:for\s+)?(?P<q>.+?)\s+and\s+(?:open|click|go to|visit|show me)\s+(?:on\s+)?(?:the\s+)?(?:first|top|best|number one|1st)\s+(?:result|link|one|page|site)$", t) \
         or re.match(r"^(?:open|click|go to)\s+(?:the\s+)?(?:first|top|best)\s+(?:result|link)\s+(?:for|of|on)\s+(?P<q>.+)$", t)
@@ -237,6 +301,11 @@ def parse(text: str) -> Intent:
     m = re.match(rf"^(?:press|hit|push)\s+(?:the\s+)?(?P<keys>{key_tok}(?:(?:\s*\+\s*|\s+and\s+|\s+plus\s+|\s+){key_tok})*)$", t)
     if m:
         return _intent("press_keys", text, keys=re.sub(r"\bplus\b|\band\b", "+", m.group("keys")).replace("space bar", "space").replace("page up", "pageup").replace("page down", "pagedown"))
+
+    m = (re.match(r"^(?:(?:left )?click|tap)\s+(?:on\s+)?(?:the\s+|my\s+)?(?P<t>[a-z0-9][a-z0-9 .+-]{0,38}?)(?:\s+(?:button|menu|icon|option|tab|link|field))?$", t)
+         or re.match(r"^press\s+(?:the\s+)?(?P<t>[a-z0-9][a-z0-9 .+-]{0,38}?)\s+(?:button|icon|link|tab)$", t))
+    if m and len(m.group("t").split()) <= 4 and not set(m.group("t").split()) & _NOT_A_CLICK:
+        return _intent("click_on", text, target=m.group("t").strip())
 
     # --- e-mail and Web Apps ---
     for pattern in _EMAIL_PATTERNS:

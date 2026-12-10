@@ -106,6 +106,41 @@ class NovaPage(QWebEnginePage):
         return None  # no popups
 
 
+DISCARD_AFTER_MS = 5_000       # NOVA hidden in the tray for this long: its web page (150 MB-700 MB with an animated background) is freed; it loads again in about 2 s
+
+
+class PageDiscarder:
+    """Frees the web page's memory while NOVA sits in the tray, and brings it back when the window is shown (the unlock state lives in the engine,
+    so the reloaded page is not asked to log in again)."""
+
+    def __init__(self, page, is_visible, delay_ms: int = DISCARD_AFTER_MS, on_discard=None):
+        from PySide6.QtCore import QTimer
+        self._page, self._visible, self.discarded, self._on_discard = page, is_visible, False, on_discard
+        self._timer = QTimer()
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(delay_ms)
+        self._timer.timeout.connect(self.fire)
+
+    def schedule(self) -> None:
+        self._timer.start()
+
+    def fire(self) -> None:
+        if self._visible() or self.discarded:
+            return
+        from PySide6.QtWebEngineCore import QWebEnginePage
+        self._page.setLifecycleState(QWebEnginePage.LifecycleState.Discarded)
+        self.discarded = True
+        if self._on_discard:
+            self._on_discard()
+
+    def restore(self) -> None:
+        self._timer.stop()
+        if self.discarded:
+            from PySide6.QtWebEngineCore import QWebEnginePage
+            self._page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
+            self.discarded = False
+
+
 class MainWindow(QMainWindow):
     def __init__(self, bridge, web_root: Path, use_tray: bool = False, art=None):
         super().__init__()
@@ -140,7 +175,9 @@ class MainWindow(QMainWindow):
         if not dev:
             self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self.setCentralWidget(self.view)
-        self.view.load(QUrl(dev or HOME_URL))
+        self._url, self._loaded, self._ready, self._after_load = QUrl(dev or HOME_URL), False, False, []
+        self._page.loadFinished.connect(self._on_load_finished)
+        self._discarder = PageDiscarder(self._page, self.isVisible, on_discard=self._not_ready)   # the page is only loaded once the window is first shown
 
     # ---- tray / lifecycle
     on_shown = None   # optional callback: ask the compositor itself to bring the window forward (see core.kwin.activate_main_window)
@@ -151,6 +188,33 @@ class MainWindow(QMainWindow):
         self.activateWindow()
         if self.on_shown:
             self.on_shown()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._discarder.schedule()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._loaded:                      # first time on screen (NOVA may have started straight into the tray): load the page now
+            self._loaded = True
+            self.view.load(self._url)
+        self._discarder.restore()
+
+    def _not_ready(self) -> None:
+        self._ready = False
+
+    def _on_load_finished(self, ok: bool) -> None:
+        self._ready = bool(ok)
+        pending, self._after_load = self._after_load, []
+        for js in pending:
+            self.view.page().runJavaScript(js)
+
+    def run_js(self, js: str) -> None:
+        """Run script in the page once it has loaded (it may be loading right now: after a start in the tray, or after being freed)."""
+        if self._ready:
+            self.view.page().runJavaScript(js)
+        else:
+            self._after_load.append(js)
 
     def quit_app(self):
         self.quitting = True

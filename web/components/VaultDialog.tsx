@@ -10,9 +10,10 @@ import type { DoorPhase } from "./VaultDoor";
 import { VaultBrowser } from "./VaultBrowser";
 import { VaultPicker } from "./VaultPicker";
 import { VaultStage } from "./VaultStage";
+import { GlassScene, PANE } from "./GlassScene";
 
-// Hidden feature: on Home, type "priti" or hold I + L + U together. Not listed anywhere in the UI.
-const WORD = "priti";
+// Hidden feature: on Home, type "nova" (nothing else opens it). Not listed anywhere in the UI.
+const WORD = "nova";
 const link = "cursor-pointer text-[13px] font-semibold uppercase tracking-[0.2em] hover:text-white disabled:opacity-40";
 
 export function VaultDialog() {
@@ -36,24 +37,18 @@ export function VaultDialog() {
   useEffect(() => {
     if (!home) return;
     let typed = "", timer: ReturnType<typeof setTimeout>;
-    const down = new Set<string>();
     const onDown = (e: KeyboardEvent) => {
       if (isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
       typed = (typed + k).slice(-WORD.length);
       clearTimeout(timer);
       timer = setTimeout(() => { typed = ""; }, 1500);
-      down.add(k);
-      if (typed === WORD || (down.has("i") && down.has("l") && down.has("u"))) {
-        typed = ""; down.clear(); e.preventDefault(); setMsg(""); setOpen(true);
+      if (typed === WORD) {
+        typed = ""; e.preventDefault(); setMsg(""); setOpen(true);
       }
     };
-    const onUp = (e: KeyboardEvent) => down.delete(e.key.toLowerCase());
-    const clear = () => down.clear();
     window.addEventListener("keydown", onDown);
-    window.addEventListener("keyup", onUp);
-    window.addEventListener("blur", clear);
-    return () => { window.removeEventListener("keydown", onDown); window.removeEventListener("keyup", onUp); window.removeEventListener("blur", clear); clearTimeout(timer); };
+    return () => { window.removeEventListener("keydown", onDown); clearTimeout(timer); };
   }, [home]);
 
   const enter = useCallback((v: VaultStatus) => {          // show one vault: its door, or straight to its files if it is already unlocked
@@ -129,8 +124,9 @@ export function VaultDialog() {
               onOpen={(id) => { const v = vaults?.find((x) => x.id === id); if (v) enter(v); else void refresh().then((l) => { const f = l?.find((x) => x.id === id); if (f) enter(f); }); }}
               onCreated={(v, pw) => { setVaults((l) => [...(l ?? []), v]); enter(v); void unlock(pw, v.id); }} />
           ) : inFiles && st ? (
+            <GlassScene tone="water" dim={0.1}>
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.6 }}
-              className="absolute inset-0 flex flex-col gap-4 bg-[radial-gradient(ellipse_at_50%_20%,#17110f_0%,#070607_70%,#030303_100%)] p-6">
+              className="absolute inset-0 z-10 flex flex-col gap-4 p-6">
               <div className="flex flex-wrap items-center gap-4 text-[14px] font-bold uppercase tracking-[0.25em] text-[#d8d0bc]">
                 <span>{st.name} · <span className="text-[#9be8b4]">{busy === "lock" ? "locking…" : "unlocked"}</span></span>
                 <span className="min-w-0 flex-1 truncate text-[12px] font-medium normal-case tracking-normal text-[#ff8a94]">{msg}</span>
@@ -141,6 +137,7 @@ export function VaultDialog() {
               </div>
               <div className="min-h-0 flex-1"><VaultBrowser vault={st} /></div>
             </motion.div>
+            </GlassScene>
           ) : (
             <VaultStage phase={mounted && !files ? "open" : door} initialOpen={returning} input={ready && !mounted} placeholder="Vault password"
               busy={busy !== ""} error={problem} onSubmit={(v) => void unlock(v)} onOpened={() => setFiles(true)}

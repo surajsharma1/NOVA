@@ -116,7 +116,7 @@ export default function MeetingPage() {
   return (
     <Page title="Meeting Mode">
       {saved && (
-        <section className="mb-4 max-w-3xl rounded-card border border-ok/40 bg-ok/10 p-4">
+        <section className="mb-4 rounded-card border border-ok/40 bg-ok/10 p-4">
           <div className="font-semibold">Saved automatically</div>
           <p className="mt-1 text-[13px] text-muted">Note “{saved.title}” was added to Notes{saved.exportPath ? <> and written to <span className="select-all text-ink">{saved.exportPath}</span></> : ""}.</p>
           <div className="mt-2 flex gap-2">
@@ -128,7 +128,7 @@ export default function MeetingPage() {
       )}
 
       <div className={st.state === "idle" ? "" : "grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]"}>
-      <section className={`glass rounded-card p-6 ${st.state === "idle" ? "max-w-3xl" : ""}`}>
+      <section className="glass rounded-card p-6">
         {st.state === "idle" ? <MeetingSetup onStart={start} busy={starting} /> : (
           <>
             <div className="flex items-center gap-3">
@@ -173,7 +173,7 @@ export default function MeetingPage() {
       </div>
 
       <h2 className="mb-3 mt-8 text-[18px] font-semibold">Past sessions</h2>
-      <div className="grid max-w-3xl gap-2">
+      <div className="grid gap-2">
         {past.length === 0 && <Empty title="No saved meetings yet">Finished meetings are saved here.</Empty>}
         {past.map((s) => (
           <div key={s.id} className="glass rounded-card p-4">

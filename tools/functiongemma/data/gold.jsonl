@@ -1,0 +1,43 @@
+{"messages": [{"role": "user", "content": "hey can you get firefox going"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "open_app", "arguments": {"app": "firefox"}}}]}]}
+{"messages": [{"role": "user", "content": "open chrome and go to youtube dot com"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "open_url", "arguments": {"url": "youtube.com"}}}]}]}
+{"messages": [{"role": "user", "content": "what's eating all my ram"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "top_processes", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "my laptop feels like a heater, which program is the culprit"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "top_processes", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "is there much space left on my ssd"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "disk_usage", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "ease the volume down a little"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "volume_change", "arguments": {"delta": -10}}}]}]}
+{"messages": [{"role": "user", "content": "set volume fifty"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "volume_set", "arguments": {"percent": 50}}}]}]}
+{"messages": [{"role": "user", "content": "mute please"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "volume_mute", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "put on some arijit singh"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "play_music", "arguments": {"query": "arijit singh"}}}]}]}
+{"messages": [{"role": "user", "content": "play believer on youtube music"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "play_music", "arguments": {"query": "believer", "platform": "youtube music"}}}]}]}
+{"messages": [{"role": "user", "content": "google how to reset a git commit"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "web_search", "arguments": {"query": "how to reset a git commit"}}}]}]}
+{"messages": [{"role": "user", "content": "search youtube for lofi hip hop"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "site_search", "arguments": {"site": "youtube", "query": "lofi hip hop"}}}]}]}
+{"messages": [{"role": "user", "content": "take a screenshot"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "screenshot", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "screenshot of this window"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "screenshot", "arguments": {"mode": "window"}}}]}]}
+{"messages": [{"role": "user", "content": "lock my screen"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "lock", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "skip this song"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "media_next", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "open my downloads"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "open_folder", "arguments": {"folder": "downloads"}}}]}]}
+{"messages": [{"role": "user", "content": "what time is it"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "time", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "what's today's date"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "date", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "how much battery is left"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "battery", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "switch back to chrome"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "switch_to", "arguments": {"app": "chrome"}}}]}]}
+{"messages": [{"role": "user", "content": "press control shift t"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "press_keys", "arguments": {"keys": "ctrl+shift+t"}}}]}]}
+{"messages": [{"role": "user", "content": "click on sign in"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "click_on", "arguments": {"target": "sign in"}}}]}]}
+{"messages": [{"role": "user", "content": "run uptime"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "run_command", "arguments": {"command": "uptime"}}}]}]}
+{"messages": [{"role": "user", "content": "run zypper refresh as administrator"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "run_command", "arguments": {"command": "zypper refresh", "admin": true}}}]}]}
+{"messages": [{"role": "user", "content": "empty the trash"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "clean_up", "arguments": {"what": "trash"}}}]}]}
+{"messages": [{"role": "user", "content": "find my resume file"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "find_files", "arguments": {"name": "resume"}}}]}]}
+{"messages": [{"role": "user", "content": "what's my ip"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "ip_address", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "which windows are open"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "list_windows", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "open nova"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "show_nova", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "thanks nova"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "say", "arguments": {"text": "You're welcome."}}}]}]}
+{"messages": [{"role": "user", "content": "what is the capital of japan"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "escalate", "arguments": {"question": "what is the capital of japan"}}}]}]}
+{"messages": [{"role": "user", "content": "explain what docker is"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "escalate", "arguments": {"question": "explain what docker is"}}}]}]}
+{"messages": [{"role": "user", "content": "open a new tab"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "open_tab", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "write an email to priya about the invoice on gmail"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "compose_email", "arguments": {"provider": "gmail", "to": "priya", "subject": "invoice"}}}]}]}
+{"messages": [{"role": "user", "content": "tell me about the nova project"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "project_info", "arguments": {"folder": "nova"}}}]}]}
+{"messages": [{"role": "user", "content": "find me a pdf reader"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "find_apps", "arguments": {"query": "pdf reader"}}}]}]}
+{"messages": [{"role": "user", "content": "type hello world in kate"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "type_text", "arguments": {"text": "hello world", "app": "kate"}}}]}]}
+{"messages": [{"role": "user", "content": "show the biggest files in downloads"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "biggest_files", "arguments": {"folder": "downloads"}}}]}]}
+{"messages": [{"role": "user", "content": "pause"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "media_toggle", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "previous song"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "media_previous", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "hide nova"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "hide_nova", "arguments": {}}}]}]}
+{"messages": [{"role": "user", "content": "read ~/Documents/notes.txt"}, {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "read_file", "arguments": {"path": "~/Documents/notes.txt"}}}]}]}

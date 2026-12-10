@@ -1,8 +1,8 @@
-"""Press a key in whatever window has focus, the way Wayland allows it: the xdg-desktop-portal RemoteDesktop interface.
+"""Press keys, type, move the mouse and click in whatever window is in front, the way Wayland allows it: the xdg-desktop-portal RemoteDesktop interface.
 
-The first time, KDE shows a permission dialog ("allow NOVA to control the keyboard?"). The answer is remembered through a restore token
-kept in a private file, so later requests are silent. Nothing here can type text: the only key it can press is Return, and only after
-the caller has checked that the right window is in front (see assistant.messenger)."""
+The first time, KDE shows a permission dialog ("allow NOVA to control the keyboard and pointer?"). The answer is remembered through a restore token
+kept in a private file, so later requests are silent. Callers decide WHAT may be pressed or clicked (see assistant.messenger, assistant.tools)."""
+import math
 import os
 import re
 import time
@@ -15,8 +15,11 @@ from jeepney.io.blocking import open_dbus_connection
 PORTAL = DBusAddress("/org/freedesktop/portal/desktop", bus_name="org.freedesktop.portal.Desktop", interface="org.freedesktop.portal.RemoteDesktop")
 PROPS = DBusAddress("/org/freedesktop/portal/desktop", bus_name="org.freedesktop.portal.Desktop", interface="org.freedesktop.DBus.Properties")
 REQUEST_IFACE, SESSION_IFACE = "org.freedesktop.portal.Request", "org.freedesktop.portal.Session"
-KEYBOARD = 1                      # RemoteDesktop device type bit
+KEYBOARD, POINTER = 1, 2          # RemoteDesktop device type bits
 PERSISTENT = 2                    # remember the permission across sessions
+BTN_LEFT = 0x110                  # evdev code of the left mouse button
+STEP_PX = 120                     # one relative pointer move is never bigger than this, so the compositor cannot clamp or accelerate it unevenly
+MOVE_PAUSE_S, CLICK_PAUSE_S = 0.004, 0.06
 KEYSYM_RETURN = 0xFF0D
 REQUEST_TIMEOUT_S = 10
 CONSENT_TIMEOUT_S = 90            # the user has to read and answer a dialog on the first use
@@ -68,6 +71,17 @@ def parse_combo(spec: str):
     if CTRL in mod_syms and ALT in mod_syms and (key in ("delete", "backspace") or key.startswith("f") and key[1:].isdigit()):
         raise ValueError("I won't press that combination: it can log you out or switch the screen")
     return list(dict.fromkeys(mod_syms)), keysym
+
+
+def pointer_steps(dx: float, dy: float, step: int = STEP_PX) -> list:
+    """[(sx, sy), ...] small relative moves that add up exactly to (dx, dy)."""
+    n = max(1, math.ceil(max(abs(dx), abs(dy)) / step))
+    out, done_x, done_y = [], 0.0, 0.0
+    for i in range(1, n + 1):
+        tx, ty = dx * i / n, dy * i / n
+        out.append((tx - done_x, ty - done_y))
+        done_x, done_y = tx, ty
+    return out
 
 
 class KeyboardUnavailable(Exception):
@@ -126,7 +140,7 @@ class PortalKeyboard:
         session = res["session_handle"][1]
 
         def select_options(t):
-            opts = {"handle_token": ("s", t), "types": ("u", KEYBOARD), "persist_mode": ("u", PERSISTENT)}
+            opts = {"handle_token": ("s", t), "types": ("u", KEYBOARD | POINTER), "persist_mode": ("u", PERSISTENT)}
             if self._read_token():
                 opts["restore_token"] = ("s", self._read_token())
             return (session, opts)
@@ -194,7 +208,7 @@ class PortalKeyboard:
         except KeyboardUnavailable:
             raise
         except Exception as e:                          # noqa: BLE001 — D-Bus errors must become a sentence, not a crash
-            raise KeyboardUnavailable("Typing failed") from e
+            raise KeyboardUnavailable("Controlling the keyboard or mouse failed") from e
         finally:
             conn.close()
 
@@ -214,6 +228,39 @@ class PortalKeyboard:
         """Press one key or combination ("enter", "ctrl+t") in the focused window. KeyboardUnavailable / ValueError carry a sentence to say aloud."""
         mods, key = parse_combo(spec)
         self._with_session(lambda conn, session: self._tap(conn, session, key, mods, pause))
+
+    # ---- pointer: the portal only gives relative motion without a screen-share stream, so the pointer is first pinned into the top-left
+    # corner (the compositor clamps it there) and then travelled to the target in small steps ----
+    def _move_to(self, conn, session: str, x: float, y: float, width: int, height: int, pause=time.sleep) -> None:
+        def motion(dx, dy):
+            conn.send_and_get_reply(new_method_call(PORTAL, "NotifyPointerMotion", "oa{sv}dd", (session, {}, float(dx), float(dy))))
+            pause(MOVE_PAUSE_S)
+        for dx, dy in pointer_steps(-(width + STEP_PX), -(height + STEP_PX)):
+            motion(dx, dy)
+        for dx, dy in pointer_steps(x, y):
+            motion(dx, dy)
+
+    def _click(self, conn, session: str, button: int = BTN_LEFT, pause=time.sleep) -> None:
+        for state in (1, 0):
+            conn.send_and_get_reply(new_method_call(PORTAL, "NotifyPointerButton", "oa{sv}iu", (session, {}, button, state)))
+            pause(CLICK_PAUSE_S)
+
+    def move_pointer(self, x: float, y: float, width: int, height: int, pause=time.sleep) -> None:
+        """Put the pointer at (x, y) on a screen of width x height pixels, without clicking."""
+        if not (0 <= x < width and 0 <= y < height):
+            raise ValueError("That point is not on the screen")
+        self._with_session(lambda conn, session: self._move_to(conn, session, x, y, width, height, pause))
+
+    def click_at(self, x: float, y: float, width: int, height: int, pause=time.sleep) -> None:
+        """Move to (x, y) and click the left button there. ValueError / KeyboardUnavailable carry a sentence that is safe to say aloud."""
+        if not (0 <= x < width and 0 <= y < height):
+            raise ValueError("That point is not on the screen")
+
+        def work(conn, session):
+            self._move_to(conn, session, x, y, width, height, pause)
+            pause(0.05)
+            self._click(conn, session, BTN_LEFT, pause)
+        self._with_session(work)
 
     def grant(self, consent_timeout: float = CONSENT_TIMEOUT_S) -> None:
         """Ask for the keyboard permission once, on purpose (shows the desktop's dialog) and press nothing. Raises KeyboardUnavailable."""

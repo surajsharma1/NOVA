@@ -117,6 +117,21 @@ class VadSegmenter:
         self.prob, self.speaking = 0.0, False
         self._seg, self._run, self._silent, self._speech = [], 0, 0.0, 0.0
 
+    def snapshot(self) -> bytes:
+        """The speech heard so far in the segment still being spoken ("" when nobody is talking): lets a partial transcript be made early."""
+        return b"".join(self._seg) if self.speaking else b""
+
+    def adopt(self, pcm: bytes) -> None:
+        """Open a segment (or stretch the one open back in time) with audio the detector did not take but something else recognised as speech: it then runs on
+        until the usual silence ends it. `pcm` ends at the present moment."""
+        n = WIN * 2
+        pcm = pcm[:max(0, len(pcm) - len(self._buf))]              # what is still waiting in the buffer will be fed in a moment
+        chunks = [pcm[i:i + n] for i in range(0, len(pcm) - n + 1, n)]
+        if self.speaking and len(chunks) <= len(self._seg):
+            return
+        self._seg, self.speaking, self._silent = chunks, True, 0.0
+        self._speech, self._run = max(self._speech, len(chunks) * WIN_S), 0
+
     def feed(self, pcm: bytes):
         import numpy as np
         self._buf += pcm

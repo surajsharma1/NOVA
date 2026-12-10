@@ -1,4 +1,5 @@
 "use client";
+import { chip } from "@/components/ui";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/bridge";
 import { useNotify, useToast } from "@/lib/toast";
@@ -21,7 +22,7 @@ function Choice<T extends string>({ value, options, onPick }: { value: T; option
       <div className="flex flex-wrap gap-1.5">
         {options.map(([v, label]) => (
           <button key={v} aria-pressed={value === v} onClick={() => onPick(v)}
-            className={`cursor-pointer rounded-full border px-3 py-1 text-[12px] transition-colors duration-150 ${value === v ? "border-accent bg-accent/25" : "border-white/15 bg-white/[0.06] hover:bg-white/[0.12]"}`}>{label}</button>
+            className={chip(value === v)}>{label}</button>
         ))}
       </div>
       <p className="text-[12px] text-muted">{options.find(([v]) => v === value)?.[2]}</p>

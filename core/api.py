@@ -6,7 +6,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from core import autostart
+from assistant import languages, voiceprint
+from core import autostart, voice as voice_mod
 from core.bridge import ApiError, Dispatcher, _bool, _int, _str
 from core.docker_ctl import DockerCtl
 from core.docker_info import docker_ps
@@ -34,12 +35,70 @@ from core.library import MusicLibrary
 from core.localplayer import valid_command
 from core.bluetooth import Bluetooth
 from core.notes_style import NotesStyle
-from assistant.mic import list_inputs
+from assistant.mic import CLEAN_MIC, list_inputs, play_test, record_test
 from core.settings import Settings
+from core.mail import MailService
+from core.drive import Drive
+from core.drive_api import reg_drive_extras
+from core.workspace import Workspace
+from core.ws_tasks import TasksService, register_tasks as _register_tasks
+from core.ws_contacts import Contacts
+from core.ws_calendar import Calendar
 from core.webapps import WebAppStore
 from core.system import safe_argv
 from core.workflow_runner import SystemActions, WorkflowRunner, WorkflowService
 from core.workflows import TEMPLATES, WorkflowError, WorkflowStore, validate_steps
+
+
+FILE_HOSTS = ("drive.google.com", "docs.google.com", "sheets.google.com", "slides.google.com", "sharepoint.com", "onedrive.live.com", "1drv.ms", "office.com", "live.com")
+
+
+def _open_https(url: str) -> None:
+    import webbrowser
+    if url.startswith("https://"):
+        webbrowser.open(url)
+
+
+def _open_web(url: str) -> None:
+    import webbrowser
+    if url.startswith(("https://", "http://")):
+        webbrowser.open(url)
+
+
+def _open_file_link(url: str) -> None:
+    """Open the link of a Drive/OneDrive file: only https, only Google and Microsoft's own file sites, no whitespace."""
+    from urllib.parse import urlsplit
+    host = (urlsplit(url).hostname or "").lower() if not any(c.isspace() for c in url) else ""
+    if any(host == h or host.endswith("." + h) for h in FILE_HOSTS):
+        _open_https(url)
+
+
+def _strs(p: dict, key: str, default=None) -> list:
+    v = p.get(key, default)
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise ApiError(f"'{key}' must be a list of strings")
+    return v
+
+
+def _dict(p: dict, key: str) -> dict:
+    v = p.get(key)
+    if not isinstance(v, dict):
+        raise ApiError(f"'{key}' must be an object")
+    return v
+
+
+def _ids_or_id(p: dict) -> list:
+    return _strs(p, "ids") if "ids" in p else [_str(p, "id")]
+
+
+MAIL_ACTIONS = {"archive": "archive", "unarchive": "move_to_inbox", "spam": "report_spam", "notSpam": "not_spam", "star": "star", "unstar": "unstar",
+                "important": "mark_important", "read": "mark_read", "unread": "mark_unread", "trash": "trash", "untrash": "untrash", "delete": "delete_forever"}
+
+
+def _mail_action(mail, provider: str, action: str, ids: list) -> None:
+    if action not in MAIL_ACTIONS:
+        raise ApiError("Unknown mail action")
+    getattr(mail, MAIL_ACTIONS[action])(provider, ids)
 
 
 def _note_item(n: dict) -> dict:
@@ -47,13 +106,13 @@ def _note_item(n: dict) -> dict:
             "preview": " ".join(n["body"].split())[:120], "updatedAt": n["updated_at"]}
 
 
-API_VERSION = 15   # bump together with web/lib/version.ts whenever the UI<->engine contract changes
+API_VERSION = 18   # bump together with web/lib/version.ts whenever the UI<->engine contract changes
 
 
 def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=None, meeting=None,
                      vaults=None, music=None, spectrum=None, storage=None, secrets=None, stealth=None,
                      ai_deps=None, docker=None, restart=None, authenticate=None, library=None, local_player=None,
-                     bluetooth=None, files=None, webapps_host=None) -> Dispatcher:
+                     bluetooth=None, files=None, webapps_host=None, mail=None, workspace=None, drive=None) -> Dispatcher:
     d = Dispatcher()
     notes, settings = NoteStore(db), Settings(db)
     profile = Profile(settings, authenticate) if authenticate else Profile(settings)
@@ -93,7 +152,11 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
     reg("profile.get", lambda p: profile.state())
     reg("profile.setup", lambda p: profile.setup(p.get("name"), bool(p.get("lock"))))
     reg("profile.update", lambda p: profile.update(p.get("name"), p.get("lock") if isinstance(p.get("lock"), bool) else None))
-    reg("auth.unlock", lambda p: profile.unlock(p.get("password")))
+    reg("profiles.list", lambda p: profile.profiles())
+    reg("profile.add", lambda p: profile.add(p.get("name"), bool(p.get("lock"))))
+    reg("profile.switch", lambda p: profile.switch(p.get("name")))
+    reg("profile.remove", lambda p: profile.remove(p.get("name")))
+    reg("auth.unlock", lambda p: profile.unlock(p.get("password"), p.get("name") if isinstance(p.get("name"), str) else None))
     reg("auth.lock", lambda p: profile.lock())
 
     def apply_recordings_dir() -> None:
@@ -110,6 +173,14 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
         return {"editor_cmd": s["editor_cmd"], "terminal_cmd": s["terminal_cmd"],
                 "start_in_tray": autostart.is_enabled(), "launcher": launcher_path,
                 "stealth": settings.get("stealth") != "0", "mic_source": settings.get("mic_source"),
+                "speech_languages": languages.normalise(settings.get("speech_languages")),
+                "owner_voice_only": settings.get("owner_voice_only") == "1",
+                "voice_language": languages.normalise_reply(settings.get("voice_language")),
+                "voice_speaker": voice_mod.saved_voice(settings),
+                "performance": "full" if settings.get("performance") == "full" else "efficient",
+                "theme_source": "nova" if settings.get("theme_source") == "nova" else "system",
+                "assistant_brain": "provider" if settings.get("assistant_brain") == "provider" else "nova",
+                "assistant_cloud": settings.get("assistant_local_only") != "1", "listen_always": settings.get_bool("listen_always"),
                 "recordings_dir": str(recordings_dir()), "recordings_dir_custom": bool(settings.get("recordings_dir"))}
 
     def settings_set(p):
@@ -131,6 +202,37 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
             if value and not any(i["name"] == value for i in list_inputs()):
                 raise ApiError("That microphone isn't connected")
             settings.set("mic_source", value)
+        elif key == "speech_languages":
+            value = _str(p, "value").strip()
+            if value not in languages.CHOICES:
+                raise ApiError("Nova understands English and Hindi only")
+            settings.set("speech_languages", value)
+        elif key in ("performance", "theme_source"):
+            value = _str(p, "value").strip()
+            if value not in {"performance": ("efficient", "full"), "theme_source": ("system", "nova")}[key]:
+                raise ApiError("Unknown choice")
+            settings.set(key, value)
+        elif key == "assistant_brain":
+            value = _str(p, "value").strip()
+            if value not in ("nova", "provider"):
+                raise ApiError("Unknown choice")
+            settings.set(key, value)                          # live: the next request already uses it
+        elif key == "assistant_cloud":
+            settings.set("assistant_local_only", "0" if _bool(p, "value") else "1")
+        elif key == "listen_always":
+            settings.set(key, "1" if _bool(p, "value") else "0")      # applies the next time NOVA starts
+        elif key == "voice_speaker":
+            voice_mod.choose_voice(settings, p.get("value"))          # live: the next sentence she speaks uses it
+        elif key == "voice_language":
+            value = _str(p, "value").strip()
+            if value not in ("en", "hi"):
+                raise ApiError("Nova speaks English or Hindi only")
+            settings.set("voice_language", value)
+        elif key == "owner_voice_only":
+            on = _bool(p, "value")
+            if on and not voiceprint.enrolled():
+                raise ApiError("Record your voice first")
+            settings.set("owner_voice_only", "1" if on else "0")
         elif key in ("editor_cmd", "terminal_cmd"):
             v = _str(p, "value").strip()
             if len(v) > 200:
@@ -141,7 +243,50 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
             raise ApiError("Unknown setting")
         return settings_all(p)
 
-    reg("mic.list", lambda p: {"inputs": list_inputs(), "selected": settings.get("mic_source")})
+    def mic_list(p):
+        inputs = list_inputs()
+        for i in inputs:
+            i["clean"] = i["name"] == CLEAN_MIC
+        return {"inputs": inputs, "selected": settings.get("mic_source")}
+
+    def theme_system(p):
+        from core import systheme
+        return systheme.current()
+
+    def voice_status(p):
+        return {"enrolled": voiceprint.enrolled(), "model": voiceprint.model_path().is_file(), "on": settings.get("owner_voice_only") == "1",
+                "sentences": list(voiceprint.SENTENCES)}
+
+    def voice_enrol(p):
+        r = voiceprint.enrol_from_mic(settings.get("mic_source"), say=lambda _t: None)
+        if not r["ok"]:
+            raise ApiError(r["message"])
+        return {**r, **voice_status(p)}
+
+    def voice_forget(p):
+        voiceprint.forget()
+        settings.set("owner_voice_only", "0")
+        return voice_status(p)
+
+    def mic_test(p):
+        name = _str(p, "source", "").strip()
+        if name and not any(i["name"] == name for i in list_inputs()):
+            raise ApiError("That microphone isn't connected")
+        return record_test(name or settings.get("mic_source"), _int(p, "seconds") if "seconds" in p else 4)
+
+    def mic_play(p):
+        if not play_test():
+            raise ApiError("There is no recording to play yet")
+        return {"ok": True}
+
+    reg("theme.system", theme_system)
+    reg("voice.status", voice_status)
+    reg("voice.enrol", voice_enrol)
+    reg("voice.forget", voice_forget)
+    reg("mic.list", mic_list)
+    reg("mic.test", mic_test)
+    reg("mic.play", mic_play)
+    reg("voice.list", lambda p: voice_mod.voice_list(voice_mod.saved_voice(settings)))
     reg("settings.getAll", settings_all)
     reg("settings.set", settings_set)
 
@@ -401,6 +546,18 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
     reg("music.library.art", library_art)
     reg("music.local.state", lambda p: local_player.state() if local_player else {"online": False})
     reg("music.local.command", local_command)
+
+    def set_all_outputs(p):
+        on = _bool(p, "value")
+        settings.set("music_all_outputs", "1" if on else "0")
+        if local_player is not None:
+            local_player.command("AllOutputs", on)
+        return {"value": on}
+
+    if local_player is not None and settings.get_bool("music_all_outputs"):
+        local_player.command("AllOutputs", True)
+    reg("music.allOutputs.get", lambda p: {"value": settings.get_bool("music_all_outputs")})
+    reg("music.allOutputs.set", set_all_outputs)
     reg("bluetooth.status", lambda p: bluetooth.status())
     reg("bluetooth.setProxy", lambda p: bluetooth.set_proxy(_bool(p, "value")))
     reg("music.installed", lambda p: [{"id": a["id"], "name": a["name"]} for a in installed_players()])
@@ -485,6 +642,9 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
             pass
     # ---- Web Apps: websites opened as apps inside NOVA (each with its own saved login)
     webapps = WebAppStore(settings)
+    mail = mail or MailService(settings, secrets, open_url=_open_https, open_link=_open_web, open_path=open_path)
+    workspace, drive = workspace or Workspace(mail), drive or Drive(mail)
+    contacts = Contacts(mail)
     host = webapps_host
 
     def need_host():
@@ -522,6 +682,67 @@ def build_dispatcher(db, launcher_path: str = "nova", actions=None, recorder=Non
         return result
 
     reg("auth.lock", lock_now)                  # replaces the plain registration above
+    reg("mail.status", lambda p: mail.status())
+    reg("mail.configure", lambda p: mail.configure(_str(p, "provider"), _str(p, "clientId"), _str(p, "clientSecret", "")))
+    reg("mail.connect", lambda p: mail.connect(_str(p, "provider")))
+    reg("mail.disconnect", lambda p: mail.disconnect(_str(p, "provider")))
+    reg("mail.list", lambda p: mail.list(_str(p, "provider"), _str(p, "query", ""), _str(p, "page", "")))
+    reg("mail.search", lambda p: mail.search(_str(p, "provider"), _str(p, "label", "INBOX"), _str(p, "query", ""), _str(p, "page", "")))
+    reg("mail.get", lambda p: mail.get(_str(p, "provider"), _str(p, "id"), p.get("images") is True))
+    reg("mail.thread", lambda p: mail.thread(_str(p, "provider"), _str(p, "id"), p.get("images") is True))
+    reg("mail.labels", lambda p: mail.labels(_str(p, "provider")))
+    reg("mail.unreadCounts", lambda p: mail.unread_counts(_str(p, "provider"), _strs(p, "ids") if "ids" in p else None))
+    reg("mail.labelCreate", lambda p: mail.create_label(_str(p, "provider"), _str(p, "name")))
+    reg("mail.labelRename", lambda p: mail.rename_label(_str(p, "provider"), _str(p, "id"), _str(p, "name")))
+    reg("mail.labelDelete", lambda p: (mail.delete_label(_str(p, "provider"), _str(p, "id")), {})[1])
+    reg("mail.modify", lambda p: (mail.modify(_str(p, "provider"), _strs(p, "ids"), _strs(p, "add", []), _strs(p, "remove", [])), {})[1])
+    reg("mail.markRead", lambda p: (mail.mark_read(_str(p, "provider"), _ids_or_id(p), p.get("read") is not False), {})[1])
+    reg("mail.trash", lambda p: (mail.trash(_str(p, "provider"), _ids_or_id(p)), {})[1])
+    reg("mail.action", lambda p: (_mail_action(mail, _str(p, "provider"), _str(p, "action"), _ids_or_id(p)), {})[1])
+    reg("mail.context", lambda p: mail.compose_context(_str(p, "provider"), _str(p, "id"), _str(p, "mode")))
+    reg("mail.reply", lambda p: mail.reply(_str(p, "provider"), _str(p, "id"), _str(p, "body", ""), p.get("replyAll") is True))
+    reg("mail.forward", lambda p: mail.forward(_str(p, "provider"), _str(p, "id"), _str(p, "to"), _str(p, "body", "")))
+    reg("mail.send", lambda p: mail.send_message(_str(p, "provider"), _dict(p, "draft")) if "draft" in p
+        else (mail.send(_str(p, "provider"), _str(p, "to"), _str(p, "subject", ""), _str(p, "body", "")), {})[1])
+    reg("mail.draftSave", lambda p: mail.save_draft(_str(p, "provider"), _dict(p, "draft")))
+    reg("mail.drafts", lambda p: mail.drafts(_str(p, "provider"), _str(p, "page", "")))
+    reg("mail.draftGet", lambda p: mail.get_draft(_str(p, "provider"), _str(p, "id")))
+    reg("mail.draftDelete", lambda p: (mail.delete_draft(_str(p, "provider"), _str(p, "id")), {})[1])
+    reg("mail.attachment", lambda p: mail.save_attachment(_str(p, "provider"), _str(p, "id"), _str(p, "attachmentId", ""), _str(p, "filename", "attachment"),
+                                                          _str(p, "folder", ""), _str(p, "partId", "")))
+    reg("mail.openSaved", lambda p: (mail.open_saved(_str(p, "path")), {})[1])
+    reg("mail.openLink", lambda p: (mail.open_link(_str(p, "url")), {})[1])
+    reg("mail.signature", lambda p: {"signature": mail.signature()})
+    reg("mail.setSignature", lambda p: {"signature": mail.set_signature(_str(p, "signature", ""))})
+    calendar = Calendar(mail)
+    reg("cal.calendars", lambda p: calendar.calendars(_str(p, "provider")))
+    reg("cal.list", lambda p: calendar.events(_str(p, "provider"), _str(p, "start"), _str(p, "end"), p.get("calendarIds")))
+    reg("cal.get", lambda p: calendar.get(_str(p, "provider"), _str(p, "id"), _str(p, "calendarId", "primary")))
+    reg("cal.create", lambda p: calendar.create(_str(p, "provider"), p))
+    reg("cal.update", lambda p: calendar.update(_str(p, "provider"), _str(p, "id"), p))
+    reg("cal.delete", lambda p: (calendar.delete(_str(p, "provider"), _str(p, "id"), _str(p, "calendarId", "primary"), _str(p, "scope", "this"), bool(p.get("notify"))), {})[1])
+    reg("cal.quickAdd", lambda p: calendar.quick_add(_str(p, "provider"), _str(p, "text"), _str(p, "calendarId", "primary")))
+    reg("cal.search", lambda p: calendar.search(_str(p, "provider"), _str(p, "query"), p.get("calendarIds"), _str(p, "start", ""), _str(p, "end", "")))
+    reg("cal.respond", lambda p: calendar.respond(_str(p, "provider"), _str(p, "id"), _str(p, "response"), _str(p, "calendarId", "primary")))
+    _register_tasks(reg, TasksService(workspace._m))
+    reg("contacts.list", lambda p: contacts.list(_str(p, "provider"), _str(p, "query", ""), _str(p, "label", "")))
+    reg("contacts.get", lambda p: contacts.get(_str(p, "provider"), _str(p, "id")))
+    reg("contacts.create", lambda p: contacts.create(_str(p, "provider"), _dict(p, "fields")))
+    reg("contacts.update", lambda p: contacts.update(_str(p, "provider"), _str(p, "id"), _dict(p, "fields")))
+    reg("contacts.delete", lambda p: (contacts.delete(_str(p, "provider"), _str(p, "id")), {})[1])
+    reg("contacts.merge", lambda p: contacts.merge(_str(p, "provider"), _strs(p, "ids")))
+    reg("contacts.labels", lambda p: contacts.labels(_str(p, "provider")))
+    reg("contacts.labelCreate", lambda p: contacts.label_create(_str(p, "provider"), _str(p, "name")))
+    reg("contacts.labelRename", lambda p: (contacts.label_rename(_str(p, "provider"), _str(p, "id"), _str(p, "name")), {})[1])
+    reg("contacts.labelDelete", lambda p: (contacts.label_delete(_str(p, "provider"), _str(p, "id")), {})[1])
+    reg("contacts.labelMembers", lambda p: (contacts.label_members(_str(p, "provider"), _str(p, "id"), _strs(p, "add", []), _strs(p, "remove", [])), {})[1])
+    reg("files.list", lambda p: drive.files(_str(p, "provider"), _str(p, "query", ""), _str(p, "folder", ""), _str(p, "page", ""), _str(p, "kind", ""),
+                                            _str(p, "scope", "mydrive"), _str(p, "order", "")))
+    reg("files.download", lambda p: {"path": str(drive.download(_str(p, "provider"), _str(p, "id")))})
+    reg("files.open", lambda p: (_open_file_link(_str(p, "url")), {})[1])
+    reg_drive_extras(reg, drive, _str)
+    reg("docs.append", lambda p: (drive.doc_append(_str(p, "id"), _str(p, "text")), {})[1])
+    reg("sheets.write", lambda p: (drive.sheet_write(_str(p, "id"), _str(p, "range"), p.get("values")), {})[1])
     reg("webapps.list", lambda p: [wa_item(a) for a in webapps.list()])
     reg("webapps.add", lambda p: wa_item(webapps.add(_str(p, "name"), _str(p, "url"))))
     reg("webapps.remove", wa_remove)

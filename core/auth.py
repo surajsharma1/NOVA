@@ -3,6 +3,7 @@
 NOVA always runs as the normal desktop user (never as root). The lock screen asks for your admin password inside the
 app and hands it straight to sudo to check; NOVA never stores or logs it. Until NOVA is
 unlocked the engine refuses every request that comes from the web window except the few listed in OPEN."""
+import json
 import os
 import subprocess
 import threading
@@ -10,7 +11,7 @@ import time
 
 from core.bridge import ApiError
 
-OPEN = {"app.ping", "app.restart", "profile.get", "profile.setup", "auth.unlock", "auth.lock"}   # usable while locked
+OPEN = {"app.ping", "app.restart", "profile.get", "profiles.list", "profile.setup", "auth.unlock", "auth.lock"}   # usable while locked
 NAME_MAX = 60
 MAX_FAILS, LOCKOUT_S = 5, 30
 
@@ -39,7 +40,9 @@ class Profile:
     def __init__(self, settings, authenticate=system_authenticate, clock=time.monotonic):
         self._s, self._auth, self._mu, self._clock = settings, authenticate, threading.Lock(), clock
         self._fails, self._locked_until = 0, 0.0
-        self.unlocked = not self.lock_enabled          # a fresh start is locked whenever the lock is on
+        # A fresh start is locked whenever the lock is on. `./start.sh --no-login` (NOVA_SKIP_LOGIN=1) skips the lock
+        # screen for that launch only: nothing is saved, and the next normal start asks for the password again.
+        self.unlocked = not self.lock_enabled or os.environ.get("NOVA_SKIP_LOGIN") == "1"
 
     @property
     def name(self) -> str:
@@ -70,11 +73,68 @@ class Profile:
         return self.state()
 
     def update(self, name=None, lock=None) -> dict:
+        old, rows = self.name, self._load()
         if name is not None:
-            self._s.set("profile_name", self._clean_name(name))
+            clean = self._clean_name(name)
+            if any(r["name"].lower() == clean.lower() and r["name"] != old for r in rows):
+                raise ApiError(f"There is already a profile called {clean}.")
+            self._s.set("profile_name", clean)
         if lock is not None:
             self._s.set("lock_enabled", "1" if lock else "0")
+        if old:
+            self._save([r for r in rows if r["name"] != old] + [{"name": self.name, "lock": self._s.get("lock_enabled") == "1"}])
         return self.state()
+
+    # ---- several profiles on one install -------------------------------------------------------------------------
+    # `profile_name` / `lock_enabled` always describe the ACTIVE profile (the rest of NOVA reads only those); the
+    # `profiles` setting is the list of everyone who can be switched to. Notes, projects etc. are shared by all of them.
+    def _load(self) -> list:
+        try:
+            rows = json.loads(self._s.get("profiles") or "[]")
+        except ValueError:
+            rows = []
+        rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get("name"), str)]
+        if self.name and not any(r["name"] == self.name for r in rows):
+            rows.insert(0, {"name": self.name, "lock": self._s.get("lock_enabled") == "1"})   # the profile from before this feature
+        return rows
+
+    def _save(self, rows: list) -> None:
+        self._s.set("profiles", json.dumps(rows))
+
+    def profiles(self) -> dict:
+        return {"active": self.name, "profiles": [{"name": r["name"], "lock": bool(r.get("lock"))} for r in self._load()]}
+
+    def add(self, name, lock: bool) -> dict:
+        if not self.name:
+            raise ApiError("Set NOVA up first.")
+        clean = self._clean_name(name)
+        rows = self._load()
+        if any(r["name"].lower() == clean.lower() for r in rows):
+            raise ApiError(f"There is already a profile called {clean}.")
+        self._save(rows + [{"name": clean, "lock": bool(lock)}])
+        self._s.set("profile_name", clean)
+        self._s.set("lock_enabled", "1" if lock else "0")
+        self.unlocked = True          # you just made it; its lock applies from the next start, switch or "Lock now"
+        return self.state()
+
+    def switch(self, name) -> dict:
+        row = next((r for r in self._load() if r["name"] == name), None)
+        if row is None:
+            raise ApiError("That profile doesn't exist.")
+        self._save(self._load())
+        self._s.set("profile_name", row["name"])
+        self._s.set("lock_enabled", "1" if row.get("lock") else "0")
+        self.unlocked = not row.get("lock")      # a locked profile asks for the admin password first
+        return self.state()
+
+    def remove(self, name) -> dict:
+        if name == self.name:
+            raise ApiError("Switch to another profile before removing this one.")
+        rows = self._load()
+        if not any(r["name"] == name for r in rows):
+            raise ApiError("That profile doesn't exist.")
+        self._save([r for r in rows if r["name"] != name])
+        return self.profiles()
 
     def lock(self) -> dict:
         if not self.lock_enabled:
@@ -82,7 +142,9 @@ class Profile:
         self.unlocked = False
         return self.state()
 
-    def unlock(self, password=None) -> dict:
+    def unlock(self, password=None, name=None) -> dict:
+        """`name`: log in AS another profile. The admin password is still checked first, so the lock screen cannot be used to
+        reach the data without it."""
         with self._mu:
             if self.lock_enabled and not self.unlocked:
                 wait = int(self._locked_until - self._clock())
@@ -96,6 +158,8 @@ class Profile:
                             self._fails, self._locked_until = 0, self._clock() + LOCKOUT_S
                     raise ApiError(msg)
                 self._fails = 0
+            if name and name != self.name:
+                self.switch(name)
             self.unlocked = True
         return self.state()
 

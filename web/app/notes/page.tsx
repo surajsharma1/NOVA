@@ -127,9 +127,9 @@ export default function NotesPage() {
   useShortcut("delete", () => setConfirm(true), !!cur && !confirm);
 
   return (
-    <div className="flex h-full min-h-0 gap-4 p-3 pl-4">
+    <div className="flex h-full min-h-0 gap-4 px-[var(--gutter)] pb-5 pt-1">
       <section className="flex min-h-0 w-[320px] shrink-0 flex-col gap-3">
-        <h1 className="mt-3 text-[26px] font-bold">Notes</h1>
+        <h1 className="sr-only">Notes</h1>
         <input ref={searchRef} value={query} placeholder="Search notes…" onChange={(e) => { setQuery(e.target.value); queryRef.current = e.target.value; refresh(); }}
           className="glass h-10 rounded-btn px-3 text-ink placeholder:text-muted focus:border-accent" />
         <Button kind="primary" onClick={create}>New note</Button>

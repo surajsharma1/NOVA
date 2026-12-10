@@ -36,9 +36,11 @@ function connect(): Promise<RemoteBridge | null> {
   return ready;
 }
 
-const SLOW: Record<string, number> = { "vault.unlock": 200_000, "vault.create": 200_000, "vault.files.import": 3_600_000, "vault.files.export": 3_600_000, "auth.unlock": 60_000 };   // key derivation, mounting and encrypting big files are slow; everything else answers fast
+const SLOW: Record<string, number> = { "vault.unlock": 200_000, "vault.create": 200_000, "vault.files.import": 3_600_000, "vault.files.export": 3_600_000, "auth.unlock": 60_000, "mail.connect": 200_000, "voice.enrol": 90_000 };   // key derivation, mounting and encrypting big files are slow; everything else answers fast
 
 export async function api<T = unknown>(method: string, payload: object = {}): Promise<T> {
+  // Web edition (NEXT_PUBLIC_WEB_EDITION=1 at build time): no Python engine, mock data answers instead.
+  if (process.env.NEXT_PUBLIC_WEB_EDITION === "1") return (await import("./web")).webApi<T>(method, payload);
   const bridge = await connect();
   if (!bridge) throw new ApiError("NOVA backend not available. Start the app with ./start.sh");
   const id = nextId++;

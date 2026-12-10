@@ -49,7 +49,7 @@ from assistant.wake import strip_wake
     ("the date", "date", {}),
     ("how is the battery", "battery", {}),
     ("system status", "system_status", {}),
-    ("take a screenshot", "screenshot", {}),
+    ("take a screenshot", "screenshot", {"mode": "full"}),
     ("turn off wifi", "wifi", {"on": False}),
     ("enable wifi", "wifi", {"on": True}),
     ("open nova", "show_nova", {}),
@@ -288,7 +288,8 @@ PCM = b"\x00\x01" * 1600
 
 
 def kinds(loop):
-    return [k for k, _ in loop.events]
+    """The conversation events. "working" (progress shown while Nova hears/understands) is covered in test_assistant_hearing.py."""
+    return [k for k, _ in loop.events if k != "working"]
 
 
 def test_wake_and_command_in_one_breath():
@@ -307,7 +308,7 @@ def test_bare_wake_greets_asks_what_you_need_then_takes_the_request():
     loop, spy, said, clock = voice("hey nova", "mute")
     loop.on_segment(PCM)
     assert kinds(loop) == ["greet", "listening"] and said == ["Hello. What can I do for you?"]
-    assert loop.events[0] == ("greet", "Hello. What can I do for you?")
+    assert [e for e in loop.events if e[0] != "working"][0] == ("greet", "Hello. What can I do for you?")
     clock[0] = 3; loop.on_segment(PCM)
     assert [d[0] for d in spy.did] == ["volume_mute"]
 
@@ -318,26 +319,32 @@ def test_follow_up_questions_need_no_wake_phrase():
     assert [d[0] for d in spy.did] == ["time", "date", "volume_mute"]      # each answer re-opens the window
 
 
-def test_conversation_closes_after_silence():
+def test_conversation_does_not_close_after_silence():
     loop, _, _, clock = voice("hey nova what time is it")
     loop.on_segment(PCM); loop.tick()
     assert "end" not in kinds(loop)
-    clock[0] = 20; loop.tick(); loop.tick()
-    assert kinds(loop).count("end") == 1                         # reported once, not on every tick
-    assert not loop.awake
+    clock[0] = 10 ** 6; loop.tick(); loop.tick()
+    assert "end" not in kinds(loop) and loop.awake                # she stays open until she is told to close
 
 
-def test_speech_after_the_window_closed_is_ignored_again():
+def test_a_command_a_minute_after_the_last_answer_is_still_done_without_hey_nova():
     loop, spy, _, clock = voice("hey nova mute", "unmute")
     loop.on_segment(PCM); clock[0] = 60; loop.on_segment(PCM)
-    assert [d[0] for d in spy.did] == ["volume_mute"] and kinds(loop)[-1] == "ignored"
+    assert [d[0] for d in spy.did] == ["volume_mute", "volume_unmute"]
 
 
-@pytest.mark.parametrize("bye", ["Thanks!", "thank you", "That's all.", "never mind", "Hey Nova, thanks", "Hey Nova. Hey Nova. Goodbye. Bye bye.", "okay thanks nova"])
-def test_dismissal_phrases_end_the_conversation_without_a_reply(bye):
+@pytest.mark.parametrize("bye", ["That's all.", "Hey Nova. Hey Nova. Goodbye. Bye bye.", "close yourself", "Nova close", "Nova, close yourself", "go away"])
+def test_closing_phrases_end_the_conversation_without_a_reply(bye):
     loop, spy, said, _ = voice("hey nova", bye)
     loop.on_segment(PCM); loop.on_segment(PCM)
     assert kinds(loop) == ["greet", "listening", "end"] and spy.did == [] and said == ["Hello. What can I do for you?"]   # the goodbye itself is silent
+
+
+@pytest.mark.parametrize("remark", ["Thanks!", "thank you", "never mind", "Hey Nova, thanks", "okay thanks nova"])
+def test_thanks_and_never_mind_do_not_close_the_conversation(remark):
+    loop, spy, said, _ = voice("hey nova", remark)
+    loop.on_segment(PCM); loop.on_segment(PCM)
+    assert "end" not in kinds(loop) and loop.awake
 
 
 def test_confirmation_answer_needs_no_wake_phrase():
@@ -424,10 +431,11 @@ def test_answerer_falls_back_to_next_provider():
     assert a.ask("hi").say == "Fine."
 
 
-def test_clean_for_speech_trims_long_answers_at_a_sentence():
+def test_clean_for_speech_keeps_a_long_answer_whole_and_only_caps_runaways():
     text = "This is a sentence about something. " * 30
-    out = clean_for_speech(text)
-    assert len(out) <= 421 and out.endswith(".")
+    assert clean_for_speech(text) == text.strip()
+    out = clean_for_speech("This is a sentence about something. " * 200)
+    assert len(out) <= 2501 and out.endswith(".")
     assert clean_for_speech("```code```\nSee [docs](http://x.y) now") == "See docs now"
 
 
@@ -685,6 +693,7 @@ def test_stop_cuts_off_the_sound_that_is_playing(tmp_path):
 def test_stop_before_the_sound_starts_means_it_never_starts(tmp_path):
     calls = []
     sp = piper_speaker(tmp_path, [FakeProc()], calls)
+    assert sp.engine == "piper"                                    # the voice loads on first use
     real = sp._voice.synthesize_wav
     def synth_then_stop(text, w, syn_config=None): real(text, w, syn_config); sp.stop()          # the stop lands while the sentence is still being made
     sp._voice.synthesize_wav = synth_then_stop
@@ -720,7 +729,9 @@ def test_every_assistant_module_imports():
 
 
 @pytest.mark.parametrize("text,expected", [("goodbye bye bye", True), ("thank you so much", False), ("no", False), ("open firefox", False),
-                                           ("hey nova nothing", True), ("stop the music", False), ("", False)])
+                                           ("thanks", False), ("hey nova nothing", False), ("never mind", False), ("cancel", False),
+                                           ("close yourself", True), ("close nova", True), ("that's all", True), ("go away", True),
+                                           ("stop the music", False), ("", False)])
 def test_is_dismissal(text, expected):
     from assistant.listener import is_dismissal
     assert is_dismissal(text) is expected
@@ -738,11 +749,12 @@ SECOND = b"\x00\x01" * 16000
 
 
 def test_a_long_segment_is_not_transcribed_unless_nova_is_already_listening():
-    stt = FakeStt("hey nova mute")
+    stt = FakeStt("so then he said we should go")
     loop, spy, _, clock = voice()
     loop._stt = stt
     loop.on_segment(SECOND * 12)                                 # 12 s: music or a video, not a command
-    assert stt.lines == ["hey nova mute"] and spy.did == [] and kinds(loop) == ["ignored"]   # the transcriber was never even asked
+    assert stt.lines == [] and spy.did == [] and kinds(loop) == ["ignored"]   # only its opening was read (one call), and that was not a call to Nova
+    loop._stt = FakeStt("hey nova mute")
     loop._awake_until = 100.0                                    # but when Nova is listening, long requests are fine
     loop.on_segment(SECOND * 12)
     assert [d[0] for d in spy.did] == ["volume_mute"]
@@ -786,11 +798,11 @@ def test_follow_up_window_is_judged_by_when_speech_started_not_when_transcriptio
     assert [d[0] for d in spy.did] == ["time", "date"]
 
 
-def test_speech_that_started_after_the_window_closed_is_still_ignored():
+def test_a_request_hours_after_the_last_answer_is_still_answered_without_hey_nova():
     loop, spy, _, clock = voice("hey nova what time is it", "and the date")
-    loop.on_segment(PCM); clock[0] = 15
-    loop.on_segment(PCM, started=12.0)
-    assert [d[0] for d in spy.did] == ["time"]
+    loop.on_segment(PCM); clock[0] = 5 * 3600.0
+    loop.on_segment(PCM, started=5 * 3600.0)                        # the conversation is still open: nothing closed it
+    assert [d[0] for d in spy.did] == ["time", "date"]
 
 
 def test_nova_hearing_itself_is_recognised_as_echo():
@@ -1046,16 +1058,15 @@ def test_good_night_is_a_goodbye_not_a_greeting():
     assert said == [] or said == ["Goodbye!"]
 
 
-def test_the_greeting_opens_a_listening_window_that_starts_after_she_finished_talking():
+def test_the_greeting_opens_a_conversation_that_stays_open_after_she_finished_talking():
     clock, events = [0.0], []
     def say(text): clock[0] += 3.0
     loop = VoiceLoop(Assistant(Spy()), FakeStt("hello nova", "mute"), say=say, clock=lambda: clock[0], emit=lambda k, t: events.append(k),
                      greeter=lambda mid: "Hello.")
-    loop.on_segment(PCM)
-    clock[0] = 12.0                                              # 9 s after she stopped talking: still inside the 10 s window
+    loop.on_segment(PCM)                                         # she stops talking at t=3 and keeps listening
+    clock[0] = 3.0 + 24 * 3600                                   # a day later
     assert loop.awake
     loop.tick(); assert "end" not in events
-    clock[0] = 14.0; loop.tick(); assert events[-1] == "end"
 
 
 def test_the_conversation_cannot_time_out_while_she_is_still_speaking_the_greeting():
@@ -1131,9 +1142,9 @@ def test_stt_reports_how_sure_it_was():
     assert quiet.confidence is None
 
 
-def test_the_gate_model_is_the_one_that_finds_the_wake_phrase_reliably():
-    from assistant.stt import FAST_MODEL, ACCURATE_MODEL
-    assert FAST_MODEL == "small.en" and ACCURATE_MODEL == "large-v3-turbo"
+def test_default_models_are_the_accurate_ones():
+    from assistant.stt import FAST_MODEL, ACCURATE_MODEL, MAX_THREADS
+    assert FAST_MODEL == "small.en" and ACCURATE_MODEL == "large-v3-turbo" and MAX_THREADS == 8
 
 
 def test_sizes_are_spoken_as_words():
@@ -1218,12 +1229,12 @@ def test_what_the_user_says_after_cutting_her_off_is_not_mistaken_for_her_echo()
 
 
 @pytest.mark.parametrize("stop", ["stop", "Stop.", "quiet", "be quiet", "shut up", "enough", "that's enough", "stop talking", "Nova stop", "okay stop"])
-def test_a_bare_stop_after_cutting_her_off_just_keeps_her_quiet_and_does_not_toggle_the_music(stop):
+def test_a_bare_stop_after_cutting_her_off_keeps_her_quiet_closes_the_chat_and_does_not_toggle_the_music(stop):
     loop, talker, spy, events, clock = interruptible_loop(stop)
     loop._open, loop._awake_until = True, 100.0
     loop.interrupt(); clock[0] = 1.0
     loop.on_segment(PCM)
-    assert spy.did == [] and events[-1] == "listening"
+    assert spy.did == [] and events[-1] == "end" and not loop.awake       # the stop is a close: the window goes, nothing is listening on
 
 
 def test_stop_without_being_interrupted_is_still_the_music_command():
@@ -1493,13 +1504,13 @@ def test_filler_is_stripped_from_a_spoken_question_before_searching():
     assert spy.did == [("web_search", ("the latest meta policies",))]
 
 
-def test_side_talk_in_the_follow_up_window_never_reaches_the_slow_model():
-    fast, accurate = FakeStt("I'm going to watch the movie."), FakeStt("Thank you.")
+def test_anything_said_while_open_gets_the_accurate_models_opinion():
+    fast, accurate = FakeStt("I'm going to watch the movie."), FakeStt("I'm going to watch the movies.")
     spy = Spy()
     loop = VoiceLoop(Assistant(spy), fast, say=lambda t: None, clock=lambda: 0.0, emit=lambda k, t: None, refine=accurate)
     loop._awake_until = 100.0                                    # a conversation is open, nobody said "Hey Nova"
     loop.on_segment(PCM)
-    assert accurate.lines == ["Thank you."] and spy.did == []    # the 5 s model was not asked, and nothing was acted on
+    assert accurate.lines == [] and spy.did != []                # nothing is written off as side-talk: the accurate model heard it and it was acted on
 
 
 def test_a_real_request_in_the_follow_up_window_is_still_refined():

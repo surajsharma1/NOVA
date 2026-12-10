@@ -5,6 +5,7 @@ import type { VaultStatus } from "@/lib/types";
 import { FolderPicker } from "./FolderPicker";
 import { Icon } from "./VaultIcons";
 import { passwordStrength } from "./vaultUtils";
+import { GlassScene, PANE } from "./GlassScene";
 
 type View = "list" | "create" | "add";
 type Found = { folder: string; name: string };
@@ -22,9 +23,10 @@ export function VaultPicker({ vaults, startView, onOpen, onCreated, onChanged, o
   vaults: VaultStatus[]; startView: View; onOpen: (id: string) => void; onCreated: (v: VaultStatus, password: string) => void; onChanged: () => void; onClose: () => void;
 }) {
   const [view, setView] = useState<View>(startView);
-  useEffect(() => setView(startView), [startView]);
+  useEffect(() => { setView(startView); }, [startView]);
   return (
-    <div className="absolute inset-0 overflow-auto bg-[radial-gradient(ellipse_at_50%_20%,#1a1612_0%,#0a0909_65%,#030303_100%)]">
+    <GlassScene tone="water" dim={0.1}>
+    <div className="absolute inset-0 z-10 overflow-auto">
       <div className="mx-auto flex min-h-full w-[min(760px,92vw)] flex-col justify-center gap-6 py-10">
         <div className="flex items-center gap-3">
           <Icon name="shield" size={26} className="text-[#c9a45c]" />
@@ -36,6 +38,7 @@ export function VaultPicker({ vaults, startView, onOpen, onCreated, onChanged, o
         {view === "add" && <Add onBack={() => setView(vaults.length ? "list" : "create")} onAdded={(v) => { onChanged(); onOpen(v.id); }} />}
       </div>
     </div>
+    </GlassScene>
   );
 }
 
@@ -48,7 +51,7 @@ function List({ vaults, onOpen, onChanged, onNew, onAdd }: { vaults: VaultStatus
     <>
       <ul className="grid gap-3 sm:grid-cols-2">
         {vaults.map((v) => (
-          <li key={v.id} className="group relative rounded-2xl border border-[#e9e2d0]/15 bg-black/40 p-5 transition-colors hover:border-[#b8934d]/55 hover:bg-[#b8934d]/[0.07]">
+          <li key={v.id} {...PANE} className="group relative rounded-[26px] p-5 border border-white/25 bg-white/[0.025] shadow-[0_8px_30px_rgba(0,0,0,.28)] backdrop-blur-[2px]">
             {rename?.id === v.id ? (
               <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void run(api("vault.rename", { id: v.id, name: rename.value })); }}>
                 <input autoFocus className={`${field} !h-9`} value={rename.value} maxLength={60} aria-label="Vault name" onChange={(e) => setRename({ id: v.id, value: e.target.value })} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setRename(null))} />
@@ -107,7 +110,7 @@ function Create({ first, onBack, onSwitchAdd, onCreated }: { first: boolean; onB
       .catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   return (
-    <form className="grid gap-5 rounded-2xl border border-[#e9e2d0]/15 bg-black/40 p-6" autoComplete="off" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+    <form {...PANE} className="grid gap-5 rounded-[28px] p-7 border border-white/25 bg-white/[0.025] shadow-[0_8px_30px_rgba(0,0,0,.28)] backdrop-blur-[2px]" autoComplete="off" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <div>
         <h2 className="text-[18px] font-bold text-[#f1ead8]">{first ? "Create your first private vault" : "New encrypted vault"}</h2>
         <p className="mt-1 text-[13.5px] leading-relaxed text-[#a39c88]">Files you add are encrypted with AES-256 before they are written to disk, and their names and folders are hidden too. Nothing needs to be installed.</p>
@@ -156,7 +159,7 @@ function Add({ onBack, onAdded }: { onBack: () => void; onAdded: (v: VaultStatus
   useEffect(scan, []);
   const add = (folder: string, name = "") => api<VaultStatus>("vault.addCryfs", { name, folder }).then(onAdded).catch((e) => setErr(e.message));
   return (
-    <div className="grid gap-4 rounded-2xl border border-[#e9e2d0]/15 bg-black/40 p-6">
+    <div {...PANE} className="grid gap-4 rounded-[28px] p-7 border border-white/25 bg-white/[0.025] shadow-[0_8px_30px_rgba(0,0,0,.28)] backdrop-blur-[2px]">
       <div>
         <h2 className="text-[18px] font-bold text-[#f1ead8]">Add an existing CryFS vault</h2>
         <p className="mt-1 text-[13.5px] leading-relaxed text-[#a39c88]">NOVA only opens CryFS vaults you already have; it never creates one or touches its password. You unlock it with its own password.</p>

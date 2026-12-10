@@ -13,17 +13,26 @@ import { Palette } from "./Palette";
 import { VaultDialog } from "./VaultDialog";
 import { VersionGuard } from "./VersionGuard";
 
+import { ThemeSync } from "./ThemeSync";
+import { FloatProvider } from "./web/FloatingTabs";
+import { WebIntro } from "./web/WebIntro";
+import { startGlassFx } from "@/lib/glassFx";
+
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const home = path === "/";
   // lets the desktop side (a voice command, the tray) send this window to a page without reloading it
   useEffect(() => { (window as unknown as { __novaGo?: (p: string) => void }).__novaGo = (p) => router.push(p); }, [router]);
+  useEffect(() => startGlassFx(), []);   // real-looking glass on every glass pane in the app
   return (
     <ToastProvider>
       <ShortcutProvider>
         <VersionGuard />
+        <ThemeSync />
         <AuthGate>
+         <WebIntro>
+         <FloatProvider>
           <BackgroundProvider>
             <BackgroundLayer />
             <Palette />
@@ -36,6 +45,8 @@ export function Shell({ children }: { children: ReactNode }) {
               <Dock />
             </div>
           </BackgroundProvider>
+         </FloatProvider>
+         </WebIntro>
         </AuthGate>
       </ShortcutProvider>
     </ToastProvider>

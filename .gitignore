@@ -1,3 +1,31 @@
 .venv/
 __pycache__/
 *.pyc
+*.exe
+
+# Local model weights (large; fetch/copy separately, not committed)
+models/
+
+# Environment, secrets and local data (never commit)
+.env
+.env.*
+*.pem
+*.key
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.vault
+*.bak
+
+# Web build output and tooling caches
+web/node_modules/
+web/.next/
+web/out/
+web/out-web/
+web/tsconfig.tsbuildinfo
+web/next-env.d.ts
+.pytest_cache/
+
+# Training logs and local models
+tools/**/logs/

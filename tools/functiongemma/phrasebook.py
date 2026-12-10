@@ -1,0 +1,187 @@
+"""What people say, and the call each phrase should become. Edit this file to teach Nova new wording, then re-run gen_dataset.py.
+
+A pool entry is a spoken form or (spoken, canonical): "fire fox" is heard, `firefox` is the argument. A Spec is
+(tool, templates, args): `{slot}` in a template is drawn from POOLS[slot]; `args` builds the call from the canonical values, and an argument that
+is absent from `args` is left out (its default is used)."""
+from dataclasses import dataclass, field
+
+POLITE_PREFIX = ["", "", "", "", "please ", "can you ", "could you ", "could you please ", "hey ", "i want you to ", "go ahead and ", "just ", "nova ", "i need you to "]
+POLITE_SUFFIX = ["", "", "", "", " please", " for me", " now", " right now", " quickly"]
+FILLERS = ["uh ", "um ", "so ", "okay ", "ok so ", "hmm "]
+
+
+@dataclass(frozen=True)
+class Spec:
+    tool: str
+    templates: tuple
+    args: dict = field(default_factory=dict)
+    weight: int = 1
+
+
+def spec(tool, templates, args=None, weight=1):
+    return Spec(tool, tuple(templates), args or {}, weight)
+
+
+POOLS = {
+    "app": ["firefox", ("fire fox", "firefox"), "chrome", ("google chrome", "chrome"), "spotify", "vs code", ("visual studio code", "vs code"), ("vscode", "vs code"), "terminal",
+            ("console", "konsole"), "konsole", "kate", "dolphin", ("file manager", "dolphin"), "calculator", "settings", ("system settings", "systemsettings"), "discord", "slack",
+            "teams", "telegram", "vlc", "gimp", "obs", "steam", "zoom", "okular", "thunderbird", "spectacle", "libreoffice writer", "blender", "krita", "whatsapp",
+            "postman", "docker desktop", "inkscape", "audacity", "kdenlive", "notion", "obsidian", "firefox developer edition", "brave", "edge", "libreoffice calc", "ksysguard", "gedit", "chromium", "evince", "konversation", "kcalc", "kwrite", "ark", "gwenview", "elisa", "kmail", "kontact", "signal", "skype", "pycharm", "intellij", "android studio", "filezilla", "wireshark", "virtualbox", "anydesk", "bitwarden", "transmission", "handbrake", "kolourpaint", "ktorrent", "partition manager", "discover", "yast", "htop", "neovim", "cursor", "zed", "warp", "alacritty", "kitty", "tilix", "mpv", "calibre", "zotero", "joplin", "logseq", "xournal", "drawio", "freecad", "kicad", "ardour", "lmms", "godot", "unity hub"],
+    "site": ["youtube", "wikipedia", "github", "amazon", "maps", "reddit", ("stack overflow", "stackoverflow"), "google maps"],
+    "folder": ["downloads", "documents", "pictures", "music", "videos", "desktop", "home"],
+    "project": ["nova", "my website", "portfolio", "backend", "the api project", "ssa projects", "dashboard", "chatbot"],
+    "query": ["rust tutorials", "best linux laptops", "python list comprehension", "how to center a div", "kubernetes basics", "cheap flights to delhi", "docker compose file",
+              "tailwind css cheat sheet", "react server components", "lofi study mix", "pizza recipe", "latest f1 results", "how to install zypper packages", "weather in pune",
+              "nearest petrol pump", "sqlite vs postgres", "learn guitar chords", "javascript promises", "opensuse tumbleweed news", "gemma model fine tuning"],
+    "song": ["blinding lights", "arijit singh", "tum hi ho", "lofi beats", "imagine dragons", "shape of you", "kesariya", "coldplay yellow", "a r rahman", "believer",
+             "bohemian rhapsody", "night changes", "chill hindi songs", "daft punk", "ed sheeran perfect", "kk songs", "taylor swift", "deep focus playlist"],
+    "platform": [("spotify", ""), ("youtube music", "youtube music"), ("yt music", "youtube music"), ("you tube music", "youtube music")],
+    "url": [("github dot com", "github.com"), "github.com", "news.ycombinator.com", "docs.python.org", ("wikipedia dot org", "wikipedia.org"), "reddit.com", "linkedin.com",
+            "chat.openai.com", "stackoverflow.com", ("hugging face dot co", "huggingface.co"), "mail.google.com", "figma.com", "vercel.com", "bbc.com", "amazon.in", "flipkart.com", "netflix.com", "twitter.com", "x.com", "medium.com", "dev.to", "notion.so", "claude.ai", "mail.google.com", "drive.google.com", "calendar.google.com", ("docs dot google dot com", "docs.google.com"), ("npm js dot com", "npmjs.com"), ("pypi dot org", "pypi.org"), ("developer dot mozilla dot org", "developer.mozilla.org"), ("kde dot org", "kde.org"), ("opensuse dot org", "opensuse.org"), ("stack overflow dot com", "stackoverflow.com"), ("w three schools dot com", "w3schools.com"), ("google dot com", "google.com"), ("youtube dot com", "youtube.com"), ("gmail dot com", "gmail.com")],
+    "webapp": ["gmail", "outlook", "youtube", "instagram", "whatsapp web", "linkedin"],
+    "provider": ["gmail", "outlook"],
+    "name": ["tarun", "priya", "rahul", "my manager", "ankit", "sneha", "the team", "dad", "mom", "neha"],
+    "subject": ["meeting tomorrow", "project update", "leave request", "invoice", "quick question", "weekly report", "lunch plan"],
+    "percent": [("zero", 0), ("zero percent", 0), ("max", 100), ("ten", 10), ("twenty", 20), ("thirty", 30), "40", ("fifty", 50), "60", "70", ("seventy five", 75), "80", ("ninety", 90), ("a hundred", 100), "25", "35", "15", "55"],
+    "delta": [("a little", 5), ("a bit", 10), ("a lot", 30), ("a ton", 30), ("loads", 30), ("slightly", 5), ("ten", 10), ("twenty", 20), ("five", 5), ("fifteen", 15), ("thirty", 30), ("forty", 40)],
+    "mb": [("one hundred", 100), ("fifty", 50), ("two hundred", 200), ("five hundred", 500), ("a gigabyte", 1000), ("ten", 10)],
+    "filename": ["notes", "invoice", "resume", "budget", "report", "todo", "screenshot", "readme", "presentation", "meeting minutes", "config", "backup"],
+    "path": ["~/Documents/notes.txt", "~/Downloads/report.pdf", "~/projects/app/main.py", "~/Desktop/todo.md", "~/Documents/budget.xlsx", "~/Pictures/holiday.png",
+             "~/projects/nova/README.md", "~/notes/ideas.txt", "~/Documents/resume.docx", "~/Videos/demo.mp4"],
+    "number": ["+919876543210", "+91 98765 43210", "98765 43210", "+14155550123", "080 1234 5678"],
+    "text": ["hello world", "thanks for your help", "see you tomorrow", "meeting at five", "call me back later", "happy birthday", "the build is green", "i will be late", "ok sounds good", "send me the report", "lunch at one", "remember to buy milk", "ping me when ready", "nice work team", "how are you doing", "version two point one", "test one two three", "dear sir", "best regards", "thank you for your time", "invoice attached", "see attached file", "on my way", "project deadline friday", "free text with several words in it", "git status", "good morning team", "ls -la", "my email is on the website", "def main", "print hello"],
+    "keys": ["ctrl+t", "ctrl+shift+n", "alt+left", "enter", "ctrl+w", "alt+f4", "ctrl+l", "f5", "super+d", "ctrl+c", "ctrl+v", "ctrl+z", "ctrl+s", "escape", "ctrl+shift+t", "alt+tab", "ctrl+a", "f11"],
+    "key_spoken": [("control t", "ctrl+t"), ("control shift n", "ctrl+shift+n"), ("alt left", "alt+left"), ("enter", "enter"), ("control w", "ctrl+w"), ("alt f4", "alt+f4"),
+                   ("control l", "ctrl+l"), ("f5", "f5"), ("control c", "ctrl+c"), ("control v", "ctrl+v"), ("control z", "ctrl+z"), ("control s", "ctrl+s"), ("escape", "escape"),
+                   ("control shift t", "ctrl+shift+t"), ("alt tab", "alt+tab"), ("control a", "ctrl+a"), ("f11", "f11")],
+    "target": ["sign in", "next", "downloads", "search box", ("the search box", "search box"), "settings", "new tab", "compose", "play", "inbox", "submit form", ("the menu", "menu"), "menu", "profile", "learn more", "continue", "cancel", "back", "home", "search", "login", "get started", "view more", "reply", "forward", "open", "save", "close tab", "share", "like", "subscribe button"],
+    "command": ["uptime", "df -h", "ls ~/Downloads", "git status", "free -h", "whoami", "date", "uname -a", "ls ~/Documents", "python --version", "git log --oneline", "docker ps", "pwd", "lsblk"],
+    "admin_command": ["zypper refresh", "zypper update", "systemctl status sshd", "journalctl -p 3 -n 50", "zypper install htop", "systemctl restart docker", "ufw status", "smartctl -H /dev/nvme0n1", "snapper list"],
+    "cleanup": [("the trash", "trash"), ("trash", "trash"), ("user caches", "user_cache"), ("the cache", "user_cache"), ("developer caches", "dev_cache"), ("dev caches", "dev_cache"), ("empty the trash", "trash")],
+    "mode": [("the whole screen", "full"), ("a region", "region"), ("this window", "window"), ("the current screen", "screen"), ("the full screen", "full")],
+    "purpose": ["video editor", "pdf reader", "photo editor", "chat app", "music player", "screen recorder", "text editor", "code editor", "image viewer", "torrent client", "disk cleaner", "calendar app"],
+}
+
+SPECS = [
+    # ---- look ----
+    spec("list_windows", ["what apps are open", "what's open right now", "which windows are open", "show me what is running", "what am i running", "list my open windows",
+                          "which app is active", "what programs are open", "what's on my screen right now", "tell me which apps are running", "what windows do i have open",
+                          "which application is in front"], weight=2),
+    spec("disk_usage", ["how much disk space do i have", "is my disk full", "how full is my drive", "how much storage is left", "check disk usage", "how much free space is there",
+                        "am i running out of space", "disk space please", "how much space is free on my laptop", "what's my storage like", "check my drives"], weight=2),
+    spec("biggest_files", ["what are the biggest files in {folder}", "find the largest files in my {folder} folder", "which files are taking the most space in {folder}",
+                           "show me big files in {folder}", "biggest files over {mb} megabytes in {folder}", "what's the heaviest file in {folder}", "largest files in {folder}"],
+         {"folder": "{folder}"}),
+    spec("biggest_files", ["what are the biggest files on my computer", "find my largest files", "show the biggest files", "which files are huge", "find files bigger than {mb} megabytes"],
+         {"min_mb": "{mb}"}),
+    spec("folder_sizes", ["what is taking space in {folder}", "how big are the folders in {folder}", "show folder sizes in {folder}", "which folder in {folder} is biggest",
+                          "what's using space inside {folder}"], {"folder": "{folder}"}),
+    spec("folder_sizes", ["what is taking up space", "which folders are the biggest", "show me folder sizes", "what's eating my storage", "what is using all my disk"]),
+    spec("find_files", ["find {filename}", "find a file called {filename}", "search my files for {filename}", "where is my {filename} file", "look for {filename} on my computer",
+                        "locate {filename}", "find files named {filename}", "do i have a file named {filename}"], {"name": "{filename}"}),
+    spec("find_files", ["find {filename} in {folder}", "look for {filename} in my {folder} folder", "search {folder} for {filename}"], {"name": "{filename}", "folder": "{folder}"}),
+    spec("top_processes", ["what's using my cpu", "which programs use the most memory", "what is slowing my computer down", "show the top processes", "what's eating my ram",
+                           "why is my laptop so hot", "why is the fan so loud", "which app is using the most cpu", "what's hogging my memory", "what's making my laptop slow", "the laptop is so hot what's running", "my fan is going crazy what is using the cpu", "laptop is overheating what is running", "why is everything lagging", "what is using so much power", "which program is heating up my laptop", "my computer is slow what is using it"], weight=3),
+    spec("system_status", ["how is my system doing", "give me the system status", "how's my computer", "system health check", "how much memory and cpu am i using", "check my system", "system status please"]),
+    spec("battery", ["how much battery do i have", "what's my battery level", "is my laptop charging", "battery status", "how long is the battery", "check the battery", "am i plugged in"]),
+    spec("time", ["what time is it", "what's the time", "tell me the time", "current time", "time please", "what time is it now"]),
+    spec("date", ["what's the date today", "what day is it", "what is today's date", "tell me the date", "which day is it today", "today's date"]),
+    spec("ip_address", ["what's my ip address", "what is my local ip", "show my ip", "tell me my computer's address", "what's my ip"]),
+    spec("list_webapps", ["what web apps do i have", "list my web apps", "which sites are set up as apps", "show my webapps", "what apps are inside nova"]),
+    spec("search_web", ["look up {query} and tell me", "search the internet for {query} and read me the results", "find out about {query}", "research {query} online",
+                        "search the web for {query} and summarize", "what do the results say about {query}"], {"query": "{query}"}),
+    spec("read_page", ["read the page {url}", "read me what's on {url}", "summarize {url}", "what does {url} say", "get the text from {url}", "fetch {url} and tell me what it says"], {"url": "https://{url}"}),
+    spec("project_info", ["tell me about the project {project}", "what is the {project} project about", "explain my {project} project", "what's in the {project} folder", "give me an overview of {project}",
+                          "what is {project} built with", "what's the git state of {project}"], {"folder": "{project}"}),
+    spec("project_info", ["tell me about this project", "what is this project about", "explain the project you're running from", "what is nova made of"]),
+    spec("find_apps", ["which app can i use as a {purpose}", "do i have a {purpose}", "find me a {purpose}", "what {purpose} is installed", "i need a {purpose}", "show installed {purpose}s"], {"query": "{purpose}"}),
+    # ---- small actions ----
+    spec("open_app", ["open {app}", "launch {app}", "start {app}", "run {app}", "fire up {app}", "bring up {app}", "open up {app}", "i want to use {app}", "load {app}", "get {app} open", "open the {app} app"],
+         {"app": "{app}"}, weight=7),
+    spec("open_app", ["pull up {app}", "pull {app} up", "get me {app}", "start up {app}", "boot {app}", "open {app} for me", "i need {app}", "let's use {app}", "bring {app} up"], {"app": "{app}"}, weight=3),
+    spec("web_search", ["do a web search for {query}", "run a google search for {query}", "search on google {query}", "hey google {query}", "use google to find {query}", "web search {query}", "search the web for {query}"], {"query": "{query}"}, weight=3),
+    spec("press_keys", ["alt tab", "do alt tab", "press control c", "shortcut {key_spoken}", "use the shortcut {key_spoken}", "send {key_spoken}", "key {key_spoken}"], {"keys": "{key_spoken}"}, weight=2),
+    spec("click_on", ["tap {target}", "tap on {target}", "click on the {target} button", "press {target} on the page", "click the {target} link", "hit the {target} button", "choose {target}"], {"target": "{target}"}, weight=2),
+    spec("switch_to", ["switch to {app}", "go to {app}", "bring {app} to the front", "show me {app}", "jump to {app}", "take me to {app}", "focus {app}", "alt tab to {app}", "back to {app}"],
+         {"app": "{app}"}, weight=5),
+    spec("open_webapp", ["open {webapp} in nova", "open my {webapp} web app", "show {webapp} inside nova", "open {webapp} here", "launch the {webapp} webapp"], {"app": "{webapp}"}),
+    spec("play_music", ["play {song}", "put on {song}", "play some {song}", "i want to listen to {song}", "play {song} for me", "can you play {song}", "start playing {song}", "play me {song}"],
+         {"query": "{song}"}, weight=3),
+    spec("play_music", ["play {song} on {platform}", "put on {song} using {platform}", "{song} on {platform}"], {"query": "{song}", "platform": "{platform}"}, weight=2),
+    spec("open_top_result", ["search for {query} and open the first result", "open the top result for {query}", "google {query} and open the first link", "find {query} and open the first one",
+                             "open the first result for {query}", "look up {query} and click the top link"], {"query": "{query}"}),
+    spec("open_tab", ["open a new tab", "new tab", "open another tab", "new browser tab", "give me a fresh tab", "open a blank tab"]),
+    spec("open_tab", ["open a new tab with {url}", "open {url} in a new tab", "new tab on {url}", "open a tab for {url}"], {"url": "{url}"}),
+    spec("add_webapp", ["add {webapp} as a web app", "make {url} an app inside nova", "add {url} to my web apps called {webapp}", "create a web app for {url} named {webapp}"], {"name": "{webapp}", "url": "https://{url}"}),
+    spec("show_page", ["show me {url} here", "display {url} in this window", "let me see {url} right here", "show the page {url} in the conversation window", "pull up {url} here"], {"url": "https://{url}"}),
+    spec("compose_email", ["write an email to {name} on {provider}", "compose a {provider} email to {name} about {subject}", "draft an email to {name} with the subject {subject}",
+                           "email {name} about {subject} using {provider}", "new {provider} message to {name} about {subject}", "send {name} an email about {subject} on {provider}"],
+         {"provider": "{provider}", "to": "{name}", "subject": "{subject}"}),
+    spec("compose_email", ["compose a new email", "write a new email on {provider}", "start an email in {provider}", "new email please"], {"provider": "{provider}"}),
+    spec("open_url", ["go to {url}", "take me to the site {url}", "load {url}", "open {url}", "take me to {url}", "browse to {url}", "visit {url}", "navigate to {url}", "open the website {url}", "pull up {url} in chrome"], {"url": "{url}"}, weight=5),
+    spec("web_search", ["search for {query}", "google {query}", "search google for {query}", "look up {query}", "search {query}", "can you google {query}", "web search {query}", "find {query} on google"],
+         {"query": "{query}"}, weight=5),
+    spec("site_search", ["search {site} for {query}", "look up {query} on {site}", "find {query} on {site}", "{site} search {query}", "search for {query} on {site}", "open {site} and search {query}"],
+         {"site": "{site}", "query": "{query}"}, weight=2),
+    spec("open_folder", ["open my {folder} folder", "open {folder}", "show me my {folder}", "open the {folder} folder", "take me to {folder}", "browse my {folder}", "go to {folder} in the file manager"],
+         {"folder": "{folder}"}, weight=2),
+    spec("phone_status", ["is my phone connected", "how much battery does my phone have", "phone battery", "check my phone", "is my phone charged", "what's my phone's battery"], {}),
+    spec("phone_ring", ["find my phone", "ring my phone", "where is my phone", "make my phone ring", "i lost my phone"], {}),
+    spec("phone_send_text", ["send {text} to my phone", "text {text} to my phone", "share {text} with my phone", "send my phone the text {text}"], {"text": "{text}"}),
+    spec("phone_send_file", ["send {path} to my phone", "share {path} with my phone", "put {path} on my phone", "send the file {path} to my phone"], {"path": "{path}"}),
+    spec("phone_sms", ["text {number} saying {text}", "send an sms to {number} saying {text}", "message {number} {text}", "send a text to {number} that says {text}"], {"to": "{number}", "message": "{text}"}),
+    spec("open_path", ["open {path}", "open the file {path}", "launch {path}", "show me {path}", "open my file at {path}"], {"path": "{path}"}),
+    spec("volume_set", ["set the volume to {percent}", "volume {percent}", "volume to {percent} percent", "make the volume {percent}", "set volume at {percent} percent", "change the volume to {percent}",
+                        "put the volume on {percent}", "i want the volume at {percent}"], {"percent": "{percent}"}, weight=3),
+    spec("volume_change", ["turn the volume up by {delta}", "raise the volume {delta}", "turn it up {delta}", "increase the volume by {delta}", "bring the volume up {delta}"], {"delta": "{delta}"}, weight=3),
+    spec("volume_change", ["turn the volume down by {delta}", "lower the volume {delta}", "turn it down {delta}", "reduce the volume by {delta}", "bring the volume down {delta}"], {"delta": "-{delta}"}, weight=3),
+    spec("volume_change", ["turn the volume up", "volume up", "louder", "make it louder", "i can't hear it", "turn it up", "a bit louder please", "increase the sound"], {"delta": 10}, weight=2),
+    spec("volume_change", ["turn the volume down", "volume down", "quieter", "make it quieter", "it's too loud", "turn it down", "lower the sound", "softer please"], {"delta": -10}, weight=2),
+    spec("volume_set", ["volume zero", "set the volume to zero", "turn the volume all the way down", "make the volume zero percent", "volume to zero"], {"percent": 0}),
+    spec("volume_set", ["maximum volume", "volume to the max", "turn the volume all the way up", "set the volume to a hundred percent", "full volume"], {"percent": 100}),
+    spec("volume_change", ["turn it down a notch", "down a notch", "a notch quieter", "just a little quieter", "slightly lower the volume", "tone it down a bit"], {"delta": -10}, weight=2),
+    spec("volume_change", ["turn it up a notch", "up a notch", "a notch louder", "just a little louder", "slightly raise the volume", "bump the volume up a bit"], {"delta": 10}, weight=2),
+    spec("volume_mute", ["mute", "mute the sound", "mute the volume", "silence the laptop", "turn the sound off", "mute it", "shut the sound off"]),
+    spec("volume_unmute", ["unmute", "unmute the sound", "turn the sound back on", "unmute it", "bring the sound back", "sound on"]),
+    spec("media_toggle", ["pause the music", "pause", "play the music", "resume the music", "pause the video", "resume playback", "stop the music", "toggle playback", "play pause", "continue playing"], weight=2),
+    spec("media_next", ["next song", "skip this song", "next track", "skip", "play the next one", "skip this track", "go to the next song"]),
+    spec("media_previous", ["previous song", "go back a song", "previous track", "play the last song again", "back one track", "play the previous one"]),
+    spec("lock", ["lock the screen", "lock my laptop", "lock the computer", "lock it", "lock screen", "i'm stepping away lock the screen"]),
+    spec("screenshot", ["take a screenshot", "screenshot", "capture the screen", "grab a screenshot", "screenshot please", "take a picture of my screen", "screen capture"]),
+    spec("screenshot", ["take a screenshot of {mode}", "screenshot {mode}", "capture {mode}", "grab {mode} as a screenshot"], {"mode": "{mode}"}),
+    spec("open_screenshot", ["open the screenshot you just saved", "show my last screenshot", "open the latest screenshot", "open the screenshot i just took", "let me see that screenshot"]),
+    spec("open_screenshot", ["open the screenshots folder", "show me all my screenshots", "open the folder with my screenshots"], {"which": "folder"}),
+    spec("show_nova", ["open nova", "show nova", "bring up the nova window", "show the main window", "open the nova app", "open the dashboard"], weight=2),
+    spec("hide_nova", ["hide nova", "minimize nova to the tray", "hide the nova window", "send nova to the tray", "hide the main window"]),
+    # ---- changes ----
+    spec("read_file", ["read {path}", "what's in {path}", "show me the contents of {path}", "read me the file {path}", "open and read {path}", "what does {path} say"], {"path": "{path}"}),
+    spec("run_command", ["run the command {command}", "run {command}", "execute {command}", "run {command} for me", "can you run {command}", "type {command} and run it in the background"], {"command": "{command}"}, weight=2),
+    spec("run_command", ["run {command} in a terminal", "show {command} running in konsole", "run {command} in a visible terminal", "open a terminal and run {command}"], {"command": "{command}", "terminal": True}),
+    spec("run_command", ["run {admin_command} as administrator", "run {admin_command} as admin", "do {admin_command} with admin rights", "{admin_command} as root"], {"command": "{admin_command}", "admin": True}),
+    spec("type_text", ["type {text}", "type {text} for me", "write {text} on the keyboard", "enter the text {text}"], {"text": "{text}"}),
+    spec("type_text", ["type {text} in {app}", "write {text} in {app}", "in {app} type {text}", "open {app} and type {text}"], {"text": "{text}", "app": "{app}"}),
+    spec("type_text", ["type {text} and press enter", "write {text} and hit enter", "type {text} then press enter"], {"text": "{text}", "enter": True}),
+    spec("type_text", ["open {app} and type {text} and press enter", "in {app} type {text} and press enter", "type {text} in {app} and hit enter"], {"text": "{text}", "app": "{app}", "enter": True}),
+    spec("click_on", ["click on {target}", "click {target}", "press the {target} button", "tap {target}", "click the {target}", "hit {target} on the screen", "select {target}"], {"target": "{target}"}, weight=4),
+    spec("press_keys", ["press {key_spoken}", "press {key_spoken} key", "hit the {key_spoken} shortcut", "hit {key_spoken}", "press the keys {key_spoken}", "do {key_spoken}", "push {key_spoken}"], {"keys": "{key_spoken}"}, weight=5),
+    spec("write_file", ["create a file {path} with the text {text}", "write {text} into {path}", "save {text} to {path}", "make a new file called {path} containing {text}"], {"path": "{path}", "content": "{text}"}),
+    spec("append_file", ["add {text} to the end of {path}", "append {text} to {path}", "add a line {text} to {path}", "put {text} at the bottom of {path}"], {"path": "{path}", "content": "{text}"}),
+    spec("replace_in_file", ["in {path} replace {text} with {query}", "change {text} to {query} in {path}", "edit {path} and swap {text} for {query}"], {"path": "{path}", "old": "{text}", "new": "{query}"}),
+    spec("trash_files", ["move {path} to the trash", "delete {path}", "trash {path}", "get rid of {path}", "throw away {path}", "remove the file {path}"], {"path": "{path}"}),
+    spec("clean_up", ["empty {cleanup}", "clear {cleanup}", "clean {cleanup}", "clean up {cleanup}", "free some space by clearing {cleanup}", "wipe {cleanup}"], {"what": "{cleanup}"}),
+]
+
+# Conversation that needs no tool, and questions for the big AI. (spoken, reply) / (spoken, question)
+SAY = [("thanks", "You're welcome."), ("thank you", "Happy to help."), ("thank you so much", "Anytime."), ("good job", "Thanks, glad it helped."), ("that's great", "Glad to hear it."),
+       ("who are you", "I'm Nova, your assistant on this laptop."), ("what's your name", "I'm Nova."), ("what can you do", "I can open apps, play music, search the web, manage files, and check on your computer."),
+       ("how are you", "I'm doing well, thanks. What do you need?"), ("are you there", "Yes, I'm here."), ("never mind", "Okay."), ("forget it", "No problem."),
+       ("i'm going to take a shower", "Enjoy it."), ("i'll let you go", "Okay, talk soon."), ("i'm going for lunch", "Enjoy your meal."), ("i'm tired", "Take a break, you've earned it."),
+       ("i'm back", "Welcome back."), ("good morning", "Good morning. How can I help?"), ("good evening", "Good evening. How can I help?"), ("i'm bored", "Want me to play some music?"),
+       ("do you love me", "I'm a computer program, but I'm glad to help you."), ("are you real", "I'm a program running on your laptop."), ("sorry", "No problem."),
+       ("that was wrong", "Sorry about that. Tell me what you wanted and I'll try again."), ("ok", "Okay."), ("cool", "Glad you like it."), ("wow", "Nice, right?"), ("you're smart", "Thank you.")]
+ESCALATE = ["what is the capital of france", "explain dns in simple words", "what is the difference between tcp and udp", "tell me a joke", "write a haiku about rain", "how do i exit vim",
+            "who won the world cup in 2018", "what is machine learning", "why is the sky blue", "explain how a transformer model works", "summarize the plot of inception", "give me tips to sleep better",
+            "what's the difference between a list and a tuple in python", "how does git rebase work", "write a short poem about coffee", "help me plan a trip to goa", "how many moons does jupiter have",
+            "what causes inflation", "explain recursion like i'm five", "how do i learn rust quickly", "who invented the telephone", "is it safe to run docker as root",
+            "what is kubernetes used for", "suggest a name for my startup", "why is my code throwing a null pointer error", "how do vaccines work", "tell me a fun fact", "what is the speed of light",
+            "translate good morning into spanish", "how do i write a good resume"]

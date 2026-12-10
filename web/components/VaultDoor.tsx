@@ -233,8 +233,7 @@ function VaultScene({ phase, ticks, initialOpen, onOpened }: { phase: DoorPhase;
     // camera: pointer parallax on the whole rig; after the door opens, move in and to the side
     const g = group.current;
     if (g) {
-      g.rotation.y = damp(g.rotation.y, state.pointer.x * 0.1, 3, dt);
-      g.rotation.x = damp(g.rotation.x, -state.pointer.y * 0.05, 3, dt);
+      g.rotation.set(0, 0, 0);   // the vault stays fixed: no pointer tilt
       g.position.x = rattle * 0.5;
       g.position.y = 0.75;   // door sits a little high, leaving room for the password field below
     }

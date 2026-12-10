@@ -56,7 +56,7 @@ export default function WorkflowsPage() {
     } catch (e) { toast(e); }
   }, [run, toast]);
   useInterval(poll, run?.status === "running" ? 500 : null);
-  useEffect(() => logEnd.current?.scrollIntoView({ block: "end" }), [run?.log.length]);
+  useEffect(() => { logEnd.current?.scrollIntoView({ block: "end" }); }, [run?.log.length]);
 
   const edit = (patch: Partial<Draft>) => { setD((o) => (o ? { ...o, ...patch } : o)); setDirty(true); setErrors([]); };
   const open = (w: Workflow) => { setD({ id: w.id, name: w.name, description: w.description, steps: w.steps, builtin: w.builtin }); setDirty(false); setErrors([]); setAdv(false); };
@@ -105,7 +105,7 @@ export default function WorkflowsPage() {
   return (
     <Page title="Workflows" actions={<Button kind="primary" onClick={() => fromRecipe(null)}>New workflow</Button>}>
       {help && (
-        <section className="glass mb-5 max-w-5xl rounded-card p-5">
+        <section className="glass mb-5 rounded-card p-5">
           <div className="flex items-start gap-3">
             <div className="flex-1">
               <h2 className="text-[16px] font-semibold">What is a workflow?</h2>
@@ -117,7 +117,7 @@ export default function WorkflowsPage() {
         </section>
       )}
 
-      <div className="grid max-w-6xl grid-cols-[270px_1fr] gap-5">
+      <div className="grid grid-cols-[270px_1fr] gap-5">
         <div className="flex flex-col gap-2">
           <h3 className="text-[12px] uppercase tracking-wider text-muted">Your workflows</h3>
           {list.map((w) => (

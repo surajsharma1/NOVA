@@ -39,7 +39,7 @@ export function AssistantSetup() {
   const sttRow = data.providers.find((p) => p.id === cfg.stt.provider);
 
   return (
-    <div className="grid max-w-3xl gap-4">
+    <div className="grid gap-4">
       <section className="glass rounded-card p-5">
         <div className="flex items-center gap-2"><h2 className="flex-1 text-[16px] font-semibold">Providers & API keys</h2>
           <Tag tone={data.keyStore === "keyring" ? "ok" : "muted"}>{data.keyStore === "keyring" ? "keys in KDE Wallet" : "keys in a private file"}</Tag></div>
@@ -82,7 +82,8 @@ export function AssistantSetup() {
             {data.providers.filter((p) => p.id === "groq" || p.id === "custom").map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Label>
           <Label text={`Model (blank = auto${sttRow?.sttAuto ? ": " + sttRow.sttAuto : ""})`}><input className={inputCls} value={cfg.stt.model} placeholder={sttRow?.sttAuto || "auto"}
             onChange={(e) => setData({ ...data, config: { ...cfg, stt: { ...cfg.stt, model: e.target.value } } })} onBlur={() => saveCfg({ stt: cfg.stt })} /></Label>
-          <Label text="Language (blank = auto)"><input className={inputCls} value={cfg.stt.language} placeholder="en" onChange={(e) => setData({ ...data, config: { ...cfg, stt: { ...cfg.stt, language: e.target.value } } })} onBlur={() => saveCfg({ stt: cfg.stt })} /></Label>
+          <Label text="Language"><select className={`${inputCls} !px-2`} value={cfg.stt.language === "hi" ? "hi" : "en"} onChange={(e) => saveCfg({ stt: { ...cfg.stt, language: e.target.value } })}>
+            <option value="en">English</option><option value="hi">Hindi</option></select></Label>
         </div>
         <label className="mt-3 flex cursor-pointer items-center gap-2"><input type="checkbox" checked={cfg.saveTranscript} onChange={(e) => saveCfg({ saveTranscript: e.target.checked })} />
           Save the call transcript with the meeting (off = kept in memory only)</label>

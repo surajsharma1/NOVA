@@ -33,16 +33,15 @@ export function VaultStage({ phase, heading, placeholder = "Vault password", hin
   }, [busy, onSubmit]);
 
   return (
-    <div className="fixed inset-0 bg-[radial-gradient(ellipse_at_50%_40%,#1a1714_0%,#0a0909_62%,#030303_100%)]">
+    <div className="fixed inset-0 bg-[radial-gradient(ellipse_at_32%_8%,#62646b_0%,#34353b_42%,#121216_100%)]">
       <VaultDoor className="absolute inset-0 h-full w-full" phase={phase} ticks={ticks} initialOpen={initialOpen} onOpened={onOpened} />
-      <div className={`absolute inset-x-0 bottom-0 flex flex-col items-center gap-3 px-6 pb-8 pt-16 text-center transition-opacity duration-500 ${opening ? "pointer-events-none opacity-0" : "opacity-100"}`}
-        style={{ background: "linear-gradient(to top, rgba(3,3,3,0.85), rgba(3,3,3,0))" }}>
+      <div className={`absolute inset-x-0 bottom-0 flex flex-col items-center gap-3 px-6 pb-8 pt-16 text-center transition-opacity duration-500 ${opening ? "pointer-events-none opacity-0" : "opacity-100"}`}>
         <p className="text-[16px] font-bold uppercase tracking-[0.3em] text-[#d8d0bc]">{heading}</p>
         {input && (
-          <form className="flex w-[min(380px,86vw)] items-center gap-2" autoComplete="off" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          <form className="flex w-[min(420px,88vw)] items-center gap-2 rounded-full border border-white/25 bg-black/35 p-2 backdrop-blur-md" autoComplete="off" onSubmit={(e) => { e.preventDefault(); submit(); }}>
             <input ref={pw} type="password" autoComplete="off" spellCheck={false} placeholder={placeholder} disabled={busy} aria-label={placeholder}
               onInput={() => setTicks((t) => t + 1)}
-              className="h-11 min-w-0 flex-1 rounded-full border border-[#e9e2d0]/25 bg-black/50 px-5 text-center text-[16px] font-semibold tracking-[0.25em] text-[#f1ead8] placeholder:text-[14px] placeholder:font-semibold placeholder:tracking-[0.15em] placeholder:text-[#9a937f] focus:border-[#e9e2d0]/60 disabled:opacity-50" />
+              className="h-11 min-w-0 flex-1 rounded-full bg-transparent px-5 text-center text-[16px] font-semibold tracking-[0.25em] text-[#f1ead8] placeholder:text-[14px] placeholder:font-semibold placeholder:tracking-[0.15em] placeholder:text-[#9a937f] focus:border-[#e9e2d0]/60 disabled:opacity-50" />
             <button type="submit" disabled={busy}
               className="h-11 cursor-pointer rounded-full border border-[#b8934d]/60 bg-[#b8934d]/15 px-6 text-[13px] font-bold uppercase tracking-[0.2em] text-[#ecd9a6] hover:bg-[#b8934d]/30 disabled:cursor-default disabled:opacity-50">
               Unlock

@@ -79,9 +79,9 @@ def test_path_ids_cannot_escape(bg):
 
 def test_animated_backgrounds_select_and_validate(bg):
     from core.backgrounds import ANIMATED
-    bg.select("anim:bell-field")
+    bg.select("anim:ribbon-field")
     cur = bg.current()
-    assert cur["animated"] == "bell-field" and cur["dataUrl"] == ""
+    assert cur["animated"] == "ribbon-field" and cur["dataUrl"] == ""
     with pytest.raises(ApiError):
         bg.select("anim:../../etc")
     with pytest.raises(ApiError):

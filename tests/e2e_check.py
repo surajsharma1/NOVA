@@ -89,7 +89,7 @@ if SCEN == "locked":
              (f"{CLICK}('button',/^Login$/)", lambda t: "Workflows" in t and "LOGIN" not in t.upper(), "unlocked"),
              (f"{CLICK}('button',/Log out$/)", lambda t: "TESTER" in t.upper() and "Workflows" not in t and "Welcome" not in t, "locked-again")]
 if SCEN in ("normal", "old-engine"):
-    STEPS += [("document.querySelector('a[href=\"/assistant/\"]').click()", lambda t: "Chat" in t and "Setup" in t, "assistant"),
+    STEPS += [("document.querySelector('a[href=\"/assistant/\"]').click()", lambda t: "Call helper" in t and "Setup" in t, "assistant"),
               (f"{CLICK}('button',/^Setup$/)", lambda t: "Providers & API keys" in t and "key works" in t, "setup"),
               (f"{CLICK}('button',/^See/)", lambda t: "Auto (recommended)" in t or "couldn" in t.lower(), "see-models")]
 if SCEN == "tour":
@@ -105,7 +105,7 @@ var i=document.querySelector('input[type=file]');i.files=dt.files;i.dispatchEven
 BG_CHK = """document.body.insertAdjacentHTML('beforeend','<div>CHK5:'+(document.querySelector('.fixed.inset-0 > .bg-cover')||{style:{backgroundImage:''}}).style.backgroundImage.includes('data:image/jpeg')+'</div>')"""
 TOUR = [("Home", "/", "Everything local"), ("Notes", "/notes/", "New note"), ("Projects", "/projects/", "demo"),
         ("Docker", "/docker/", "shop-web"), ("Workflows", "/workflows/", "What is a workflow?"), ("Meeting", "/meeting/", "Start meeting"),
-        ("Music", "/music/", "No music player is running"), ("Storage", "/storage/", "Largest files"), ("Assistant", "/assistant/", "Chat"),
+        ("Music", "/music/", "No music player is running"), ("Storage", "/storage/", "Largest files"), ("Mail", "/mail/", "Set up Gmail"), ("Workspace", "/workspace/", "Calendar"), ("Assistant", "/assistant/", "What can I do for you?"),
         ("Settings", "/settings/", "Privacy in meetings")]
 if SCEN == "tour":
     for name, href, text in TOUR:
@@ -132,6 +132,7 @@ if SCEN == "tour":
               (f"{CLICK}('button',/^Choose this folder$/)", lambda t: "Choose this folder" not in t, "picker-chosen"),
               (PICK_CHK, lambda t: "CHK4:true" in t, "folder-filled"),
               ("document.querySelector('a[href=\"/settings/\"]').click()", lambda t: "Appearance" in t, "settings-appearance"),
+              (f"{CLICK}('button',/^Appearance$/)", lambda t: "Add picture" in t, "appearance-tab"),
               (UPLOAD, lambda t: "DARKEN" in t.upper(), "background-uploaded"),
               (BG_CHK, lambda t: "CHK5:true" in t, "background-applied")]
 if SCEN == "bad-data":

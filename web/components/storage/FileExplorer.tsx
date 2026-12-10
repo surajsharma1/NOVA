@@ -6,7 +6,7 @@ import { useNotify, useToast } from "@/lib/toast";
 import type { BrowseResult, DeleteResult, FileRow, LargestResult } from "@/lib/types";
 import { Button } from "../Button";
 import { Confirm } from "../Confirm";
-import { Tag } from "../ui";
+import { Tag, chip } from "../ui";
 
 type Mode = "folders" | "largest";
 const MIN_SIZES = [50, 100, 500, 1000];
@@ -62,7 +62,7 @@ export function FileExplorer({ onFreed }: { onFreed: () => void }) {
         <h2 className="flex-1 text-[16px] font-semibold">Find big files and folders</h2>
         {(["folders", "largest"] as const).map((m) => (
           <button key={m} aria-pressed={mode === m} disabled={busy} onClick={() => go(m, mode === m ? path : null)}
-            className={`cursor-pointer rounded-full border px-3 py-1 text-[12px] transition-colors ${mode === m ? "border-accent bg-accent/25" : "border-white/15 bg-white/[0.06] hover:bg-white/[0.12]"}`}>
+            className={chip(mode === m)}>
             {m === "folders" ? "Folders" : "Largest files"}</button>))}
       </div>
       <div className="flex flex-wrap items-center gap-2">

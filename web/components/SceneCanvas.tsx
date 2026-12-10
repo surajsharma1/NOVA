@@ -1,5 +1,5 @@
 "use client";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Canvas, useFrame } from "@react-three/fiber";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
@@ -89,16 +89,6 @@ function Orb() {
   );
 }
 
-/** Renders at ~30 fps and not at all while the window is hidden: far less CPU/GPU than a free-running 60 fps loop. */
-function Ticker() {
-  const advance = useThree((s) => s.advance);
-  useEffect(() => {
-    const t = setInterval(() => { if (!document.hidden) advance(performance.now() / 1000); }, 33);
-    return () => clearInterval(t);
-  }, [advance]);
-  return null;
-}
-
 export default function SceneCanvas() {
   useEffect(() => {
     const move = (e: PointerEvent) => {
@@ -109,8 +99,7 @@ export default function SceneCanvas() {
     return () => window.removeEventListener("pointermove", move);
   }, []);
   return (
-    <Canvas frameloop="never" camera={{ position: [0, 0, 7], fov: 50 }} dpr={1} gl={{ antialias: false, alpha: true, powerPreference: "high-performance" }}>
-      <Ticker />
+    <Canvas frameloop="always" camera={{ position: [0, 0, 7], fov: 50 }} dpr={1} gl={{ antialias: false, alpha: true, powerPreference: "high-performance" }}>
       <Nebula />
       <Orb />
     </Canvas>

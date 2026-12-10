@@ -92,7 +92,7 @@ export default function DockerPage() {
           {(ov.status === "stopped" || ov.status === "permission") && <FixAccess onDone={load} />}
           <Button onClick={load}>Try again</Button></>}>{ov.message}</Empty>
       ) : (
-        <div className="grid max-w-6xl gap-4">
+        <div className="grid gap-4">
           <div className="grid grid-cols-4 gap-3">
             {tile("Containers", ov?.message ?? "…", `${ov?.containers.length ?? 0} total`)}
             {tile("Right now", `${cpu.toFixed(0)}% CPU`, `${Object.keys(stats).length} running measured`)}

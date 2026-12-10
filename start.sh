@@ -2,9 +2,15 @@
 # NOVA launcher: sets up Python venv + web UI build on first run, then starts the app.
 #   ./start.sh          run the app
 #   ./start.sh --dev    run with Next.js hot-reload (needs node + pnpm/npm)
-#   ./start.sh --qml    run the legacy QML UI
+#   ./start.sh --no-login   skip the lock screen for this launch only (for demos; nothing is saved)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
+
+ARGS=()
+for a in "$@"; do
+    if [ "$a" = "--no-login" ]; then export NOVA_SKIP_LOGIN=1; else ARGS+=("$a"); fi
+done
+set -- "${ARGS[@]+"${ARGS[@]}"}"
 
 # A venv copied from another machine, or left behind by a Python upgrade, has no working pip: rebuild it (it only holds
 # downloaded packages, never your data).
@@ -39,7 +45,6 @@ fi
 # Turn the AI on: questions go to the provider set up in Assistant → Setup (only the TEXT of what you said is sent). Use NOVA_LOCAL_ONLY=1 for web-search-only.
 export NOVA_LOCAL_ONLY="${NOVA_LOCAL_ONLY:-0}"
 
-[ "${1:-}" = "--qml" ] && exec .venv/bin/python main.py --qml
 
 # --- web UI (Next.js static export in web/out) ---
 if command -v pnpm >/dev/null; then PM=pnpm; elif command -v npm >/dev/null; then PM=npm; else PM=""; fi

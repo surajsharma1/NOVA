@@ -37,3 +37,23 @@ def test_dropping_to_one_device_unloads_combined_sink():
     listing["v"] = ONE
     assert c.sync() is None
     assert ["pactl", "unload-module", "77"] in calls
+
+
+def test_all_outputs_combines_every_physical_sink_and_moves_streams():
+    from core.audio_combine import physical_sinks
+    listing = TWO + f"600\t{COMBINED_SINK}\tPipeWire\ts16le 2ch 48000Hz\tIDLE\n61\tnova_echo_sink\tPipeWire\tx\tIDLE\n"
+    assert physical_sinks(listing) == ["alsa_output.pci.analog-stereo", "bluez_output.29_AF.1", "bluez_output.AA_BB.1"]
+    calls = []
+
+    def run(argv, **_):
+        calls.append(argv)
+        out = {"load-module": "77\n", "get-default-sink": "alsa_output.pci.analog-stereo\n",
+               "sinks": listing, "sink-inputs": "9\t54\t-\tPipeWire\tx\n"}
+        key = next((k for k in out if k in argv), None)
+        return SimpleNamespace(returncode=0, stdout=out.get(key, ""))
+    c = CombinedOutput(run)
+    assert c.sync(all_outputs=True) == COMBINED_SINK
+    assert ["pactl", "move-sink-input", "9", COMBINED_SINK] in calls
+    assert ["pactl", "set-default-sink", COMBINED_SINK] in calls
+    c.close()
+    assert ["pactl", "set-default-sink", "alsa_output.pci.analog-stereo"] in calls

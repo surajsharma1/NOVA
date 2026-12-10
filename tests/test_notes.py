@@ -3,7 +3,7 @@ import time
 import pytest
 
 from core.db import Database
-from core.notes import MAX_TITLE, NoteStore, NotesModel
+from core.notes import MAX_TITLE, NoteStore
 
 
 @pytest.fixture
@@ -48,19 +48,3 @@ def test_delete(store):
 def test_title_is_capped(store):
     i = store.create("t" * 5000)
     assert len(store.get(i)["title"]) == MAX_TITLE
-
-
-def test_model_roles_and_slots(store):
-    m = NotesModel(store)
-    i = m.newNote()
-    m.save(i, "Title", "some   body\ntext")
-    assert m.rowCount() == 1
-    idx = m.index(0)
-    assert m.data(idx, m.ROLES and next(k for k, v in m.ROLES.items() if v == b"preview")) == "some body text"
-    m.togglePin(i)
-    assert m.load(i)["pinned"] is True
-    m.setQuery("nomatch")
-    assert m.rowCount() == 0
-    m.setQuery("")
-    m.remove(i)
-    assert m.rowCount() == 0

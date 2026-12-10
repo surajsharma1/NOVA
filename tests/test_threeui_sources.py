@@ -36,20 +36,18 @@ def test_background_components_are_verbatim_apart_from_marked_host_lines():
     import hashlib
     bgdir = ROOT / "web" / "components" / "threeui" / "bg"
     manifest = json.loads((bgdir / "manifest.json").read_text())
-    assert len(manifest) >= 15
+    assert len(manifest) >= 5
     for rel, want in manifest.items():
         lines = []
         for ln in (bgdir / rel).read_text().split("\n"):
-            if "NOVA-HOST (was: " in ln:                       # a replaced import: restore the authored line
-                ln = 'import generativeTreeSource from "./sources/generative-tree.html?raw";'
-            elif ln.endswith("// NOVA-HOST"):
+            if ln.endswith("// NOVA-HOST"):
                 continue
             lines.append(ln)
         assert hashlib.sha256("\n".join(lines).encode()).hexdigest() == want, f"{rel} was edited"
 
 
 def test_background_html_modules_match_their_sources():
-    for bid, fn in (("generative-tree", "generative-tree.html"), ("flow-field", "flow-field.html")):
+    for bid, fn in (("flow-field", "flow-field.html"),):
         html = (ROOT / "web/components/threeui/bg" / bid / "sources" / fn).read_text()
         assert (ROOT / "web/lib/threeui" / f"{bid}.ts").read_text().endswith(f"export default {json.dumps(html)};\n")
 

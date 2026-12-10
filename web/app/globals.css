@@ -21,11 +21,15 @@ body { font-family: var(--font-sans); font-size: 14px; -webkit-font-smoothing: a
 
 .glass {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.04) 42%, rgba(255, 255, 255, 0.075) 100%);
-  -webkit-backdrop-filter: blur(26px) saturate(170%);
-  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), inset 1px 0 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(255, 255, 255, 0.04), 0 14px 44px -14px rgba(0, 0, 0, 0.65);
+  /* the bevel, drawn cheaply: light on the upper-left edges, shade on the lower-right (the filtered panes get theirs from the rim image) */
+  box-shadow: inset 1.5px 1.5px 2px rgba(255, 255, 255, 0.3), inset -1.5px -2px 3px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 14px 44px -14px rgba(0, 0, 0, 0.65);
 }
+/* filtered panes: a neutral dark glass, dense enough that white text reads over a black picture, a white one or the moving dots */
+.window.glass[data-gfx] { background: linear-gradient(145deg, rgba(12, 12, 18, 0.7), rgba(8, 8, 14, 0.62)); }
+.glass[data-gfx] { background: linear-gradient(145deg, rgba(14, 14, 20, 0.72), rgba(10, 10, 16, 0.6)); text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 14px 44px -14px rgba(0, 0, 0, 0.65); }
 /* glass inside a glass window stays flat: blurring a blur only turns it to mud */
 .window-body .glass { background: rgba(255, 255, 255, 0.05); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16); }
 
@@ -65,8 +69,28 @@ textarea, input { outline: none; }
 input[type="range"], input[type="checkbox"], input[type="radio"], progress { accent-color: var(--color-accent); }
 select { color-scheme: dark; }
 
-/* Buttons: clear glass with a light sweep on hover and a press. Primary actions are the liquid-metal pill (Button.tsx). */
-.metal-lite, .glass-accent, .glass-danger {
+/* Liquid glass (see LiquidGlass.tsx): a bright rim, a soft inner glow and a clear tint. The refraction itself is the backdrop
+   filter the component sets inline; this class is also the plain frosted fallback where that filter is unsupported.
+   Static on purpose: no sweep, no wobble, no hover or press movement. */
+.lg, .metal-lite, .glass-accent, .glass-danger {
+  position: relative; color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.035));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 14px 32px -14px rgba(0, 0, 0, 0.7);
+  -webkit-backdrop-filter: blur(10px) saturate(1.4); backdrop-filter: blur(10px) saturate(1.4);
+  transition: background-color 0.15s, border-color 0.15s;
+}
+.glass-accent { background: linear-gradient(180deg, rgba(150, 125, 255, 0.34), rgba(110, 80, 255, 0.12)); border-color: rgba(190, 175, 255, 0.45); }
+.glass-danger { background: linear-gradient(180deg, rgba(255, 110, 125, 0.32), rgba(255, 70, 90, 0.12)); border-color: rgba(255, 150, 160, 0.45); }
+.lg:is(button, a):hover, .metal-lite:hover, .glass-accent:hover, .glass-danger:hover { border-color: rgba(255, 255, 255, 0.5); background-color: rgba(255, 255, 255, 0.07); }
+.lg:disabled, .metal-lite:disabled, .glass-accent:disabled, .glass-danger:disabled { filter: saturate(0.5); }
+
+/* liquid-glass scenes (GlassScene.tsx): panes stay perfectly still: no press stretch, no pointer pull, no glow pulse. */
+liquid-glass { display: block; }
+liquid-glass [glass] { --glass-press: 1; --glass-pull: 0; --glass-glow: 0; --glass-chroma: 0.012; }
+
+/* The original animated button: a light sweep on hover and a press (used by the Log out button). */
+.btn-anim {
   position: relative; overflow: hidden; color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.22);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.05));
@@ -74,22 +98,21 @@ select { color-scheme: dark; }
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   transition: transform 0.18s cubic-bezier(.22,.61,.36,1), background 0.2s, box-shadow 0.2s, border-color 0.2s;
 }
-.glass-accent { background: linear-gradient(180deg, rgba(150, 125, 255, 0.55), rgba(110, 80, 255, 0.28)); border-color: rgba(190, 175, 255, 0.5); }
-.glass-danger { background: linear-gradient(180deg, rgba(255, 110, 125, 0.5), rgba(255, 70, 90, 0.25)); border-color: rgba(255, 150, 160, 0.5); }
-.metal-lite::after, .glass-accent::after, .glass-danger::after {
+.btn-anim::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(105deg, transparent 32%, rgba(255, 255, 255, 0.38) 50%, transparent 68%);
   transform: translateX(-130%); transition: transform 0.7s cubic-bezier(.22,.61,.36,1);
 }
-.metal-lite:hover, .glass-accent:hover, .glass-danger:hover { transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.42); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 12px 24px -10px rgba(0, 0, 0, 0.8); }
-.metal-lite:hover::after, .glass-accent:hover::after, .glass-danger:hover::after { transform: translateX(130%); }
-.metal-lite:active, .glass-accent:active, .glass-danger:active { transform: translateY(0) scale(0.97); }
-.metal-lite:disabled, .glass-accent:disabled, .glass-danger:disabled { transform: none; filter: saturate(0.5); }
-@media (prefers-reduced-motion: reduce) { .metal-lite::after, .glass-accent::after, .glass-danger::after { display: none; } }
+.btn-anim:hover { transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.42); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 12px 24px -10px rgba(0, 0, 0, 0.8); }
+.btn-anim:hover::after { transform: translateX(130%); }
+.btn-anim:active { transform: translateY(0) scale(0.97); }
+@media (prefers-reduced-motion: reduce) { .btn-anim::after { display: none; } }
 
 /* Layout: the dock shrinks on short screens so everything stays inside the display. */
-:root { --dock-h: 112px; --top-h: 84px; }
-@media (max-height: 820px) { :root { --dock-h: 84px; --top-h: 70px; } .dock-label { display: none; } .dock-tile { width: 44px !important; height: 44px !important; } }
+/* --gutter is the one horizontal inset shared by the top bar, window frame, window title and page content;
+   --dock-h is the dock's full footprint (bottom offset + height) plus a visible gap, so a window never touches it. */
+:root { --gutter: clamp(16px, 1.6vw, 36px); --dock-h: 124px; --top-h: 84px; }
+@media (max-height: 820px) { :root { --dock-h: 98px; --top-h: 70px; } .dock-label { display: none; } .dock-tile { width: 44px !important; height: 44px !important; } }
 .app-main { position: absolute; left: 0; right: 0; top: var(--top-h); bottom: var(--dock-h); }
 
 /* Scrolling content inside a window: the last visible line fades out instead of being cut by the window's rounded edge. */
@@ -112,3 +135,9 @@ select { color-scheme: dark; }
 .nova-range:hover::-webkit-slider-thumb { transform: scale(1.15); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6), 0 0 0 5px rgba(143, 123, 255, 0.3); }
 .nova-range:active::-webkit-slider-thumb { transform: scale(0.95); }
 .nova-range:disabled { opacity: 0.45; cursor: default; }
+
+/* text that sits straight on the live background: dark halo so it reads on bright and dark areas alike */
+.hero-text{text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 10px rgba(0,0,0,.7),0 0 26px rgba(0,0,0,.55)}
+.hero-clock{text-shadow:0 2px 3px rgba(0,0,0,.8),0 0 22px rgba(0,0,0,.75),0 0 54px rgba(0,0,0,.6);-webkit-text-stroke:.6px rgba(255,255,255,.35)}
+
+@keyframes guidePulse { 50% { filter: brightness(1.35); } }

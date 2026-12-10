@@ -38,7 +38,7 @@ export function Assistant() {
     api<ListenState>("ai.listen.state").then(setListen).catch(() => {});
     api<AnswerPrefs>("ai.answerPrefs.get").then(setPrefs).catch(() => {});
   }, [toast]);
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [msgs]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs]);
 
   // stream the answer by polling the job
   useInterval(async () => {

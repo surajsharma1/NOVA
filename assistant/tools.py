@@ -7,19 +7,21 @@ Each tool has a risk level:
 File tools are built on core.storage_files.FileAccess, so they keep its rules: only your home folder and data drives, symlinks never
 followed, keys / passwords / NOVA's own data never touched. Commands are run WITHOUT a shell and never with sudo."""
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 from core.storage import human, mounted_drives, status as storage_status
 from core.storage_files import SKIPPED_DIRS, FileAccess, FileAccessError
+from assistant.sections import NOT_HERE, SECTION_NAMES, SECTION_TOOLS
+from assistant.toolkit import REQUIRED, Tool, ToolResult, _t
 from core.system import CommandError, safe_argv
 
-REQUIRED = object()
 MAX_ARG_CHARS = 300
+MAX_BODY_CHARS = 6000              # an e-mail or message body: a drafted 200-word mail is ~1,300 characters
 MAX_TEXT = 600
 RUN_TIMEOUT_S = 30
 ADMIN_TIMEOUT_S = 180             # the system's password window is open while this runs
@@ -39,23 +41,17 @@ PATH_COMMANDS = frozenset({"rm", "rmdir", "mv", "chmod", "chown", "truncate", "c
 CLEAN_UP = {"trash": "Trash", "user_cache": "user caches", "dev_cache": "developer caches"}
 
 
-@dataclass(frozen=True)
-class Tool:
-    name: str
-    doc: str
-    params: dict            # {name: (type, default or REQUIRED)}
-    risk: str               # read | act | confirm
+# Labels a spoken "click" will never press: a misheard word must not delete, pay, send, grant or sign anything. Matched on word STEMS (deleting, sent, payment) after
+# Unicode normalisation, against what was asked for AND what the screen reader actually matched.
+DANGEROUS_CLICK = re.compile(r"\b(?:delet|remov|eras|wip|format|uninstall|empt|purg|reset|pay|buy|bought|purchas|checkout|order|send|sent|submit|confirm|sign|log ?out|"
+                             r"shut ?down|power|restart|reboot|allow|grant|authori[sz]|accept|agree|install|discard|overwrit|replac|trash|unsubscrib|subscrib|disable|"
+                             r"disconnect|unlink|publish|post|transfer|withdraw|donat|kill|quit|clear|apply|block)\w*", re.I)
+RING_DELAY_S = 0.35                                 # the ring shows first, so you can see where the click is going
 
 
-@dataclass(frozen=True)
-class ToolResult:
-    ok: bool
-    text: str               # full detail: what the AI reads
-    spoken: str = ""        # shorter wording for speaking aloud when it differs (defaults to text)
-
-
-def _t(tool_name, doc, risk, /, **params):
-    return Tool(tool_name, doc, {k: (v if isinstance(v, tuple) else (v, REQUIRED)) for k, v in params.items()}, risk)
+def is_dangerous_click(label: str) -> bool:
+    import unicodedata
+    return bool(DANGEROUS_CLICK.search(unicodedata.normalize("NFKC", label or "").casefold()))
 
 
 TOOLS = [
@@ -73,6 +69,8 @@ TOOLS = [
     _t("list_webapps", "the websites set up as apps inside NOVA (Gmail, Outlook, YouTube…)", "read"),
     _t("search_web", "search the internet and get the top results (title, address, snippet)", "read", query=str),
     _t("read_page", "read a web page's text (an article, documentation) from its https address", "read", url=str),
+    _t("project_info", "understand a software project on this computer: what it is (README), its languages, top-level layout and git state. folder is a path under the home "
+       "folder or just the project's name (searched in Documents); leave it empty for the project NOVA itself runs from", "read", folder=(str, "")),
     _t("find_apps", "installed apps matching a name or a purpose (\"video editor\", \"pdf\", \"chat\"): use it when you are not sure which app to open", "read", query=str),
     _t("open_app", "open an installed app (or a well-known website such as YouTube or Gmail) by name; if it is already open it is brought to the front", "act", app=str),
     _t("switch_to", "bring an app that is already open to the front; opens it if it is not open", "act", app=str),
@@ -90,11 +88,17 @@ TOOLS = [
     _t("web_search", "search Google", "act", query=str),
     _t("site_search", "search a site (youtube, wikipedia, github, amazon, maps, reddit, stack overflow)", "act", site=str, query=str),
     _t("open_folder", "open a folder in the file manager: downloads, documents, pictures, music, videos, desktop, home", "act", folder=str),
+    _t("phone_status", "is the user's phone connected through KDE Connect, and its battery level", "read"),
+    _t("phone_ring", "make the user's phone ring so they can find it", "act"),
+    _t("phone_send_text", "send a piece of text (or a link) to the user's phone", "act", text=str),
+    _t("phone_send_file", "send one file from the home folder to the user's phone", "act", path=str),
+    _t("phone_sms", "send a text message (SMS) from the user's phone to a phone number", "confirm", to=str, message=str),
     _t("open_path", "open a file or folder from the home folder with its default app", "act", path=str),
     _t("volume_set", "set the volume, 0-100", "act", percent=int), _t("volume_change", "turn the volume up or down by delta (-50..50)", "act", delta=int),
     _t("volume_mute", "mute", "act"), _t("volume_unmute", "unmute", "act"),
     _t("media_toggle", "play or pause music/video", "act"), _t("media_next", "next track", "act"), _t("media_previous", "previous track", "act"),
-    _t("lock", "lock the screen", "act"), _t("screenshot", "take a screenshot", "act"),
+    _t("lock", "lock the screen", "act"), _t("screenshot", "take a screenshot, saved in ~/Pictures/Screenshots. mode: full (default), region (user drags a box), window (active window) or screen (current monitor)", "act", mode=(str, "full")),
+    _t("open_screenshot", "open the newest screenshot (which=last, default) or the screenshots folder (which=folder). Use it for \"open the screenshot you just saved\"", "act", which=(str, "last")),
     _t("show_nova", "open the NOVA app window", "act"), _t("hide_nova", "hide the NOVA app window to the tray", "act"),
     # --- changes: always confirmed aloud first ---
     _t("read_file", "read a text file from the home folder (up to ~100 KB). Use it before editing a file", "read", path=str),
@@ -103,6 +107,8 @@ TOOLS = [
        command=str, admin=(bool, False), terminal=(bool, False)),
     _t("type_text", "type text with the keyboard into an app, as if the user typed it. app (optional) is opened/brought to the front first; enter=true presses Enter after. "
        "Use it for typing into any app or into a terminal window; needs the user's one-time keyboard permission", "confirm", text=str, enter=(bool, False), app=(str, "")),
+    _t("click_on", "click a button, link, menu or any text that is visible on the screen, by its label (it finds the words, circles them, then clicks with the mouse). "
+       "It will not click delete, pay, send, log out and similar labels", "act", target=str),
     _t("press_keys", "press a key or combination in the active app, e.g. enter, ctrl+t, ctrl+shift+n, alt+left", "confirm", keys=str),
     _t("write_file", "create or overwrite a text file in the home folder with the given content (the old version is kept as name~)", "confirm", path=str, content=str),
     _t("append_file", "add text to the end of a file in the home folder (created if missing)", "confirm", path=str, content=str),
@@ -110,10 +116,20 @@ TOOLS = [
        "confirm", path=str, old=str, new=str),
     _t("trash_files", "move one file or folder from the home folder to the Trash (recoverable)", "confirm", path=str),
     _t("clean_up", "empty the Trash (trash), clear user caches (user_cache) or developer caches (dev_cache)", "confirm", what=str),
+    # --- NOVA's own sections (notes, projects, docker, workflows, meeting, music, storage, settings, calendar tasks, navigation): assistant/sections/ ---
+    *SECTION_TOOLS,
 ]
 _BY_NAME = {t.name: t for t in TOOLS}
+_LOOSE_NAMES = {re.sub(r"[^a-z0-9]", "", t.name): t.name for t in TOOLS}
+
+
+def canonical_tool_name(name) -> str:
+    """The real tool a model's spelling points at: "presskeys", "Press-Keys" and "pressKeys" all mean press_keys. Unknown names come back unchanged."""
+    if name in _BY_NAME:
+        return name
+    return _LOOSE_NAMES.get(re.sub(r"[^a-z0-9]", "", str(name).lower()), name)
 ACTION_ARGS = {"play_music": ("query", "platform"), "open_top_result": ("query",), "open_tab": ("url",), "open_webapp": ("app",), "add_webapp": ("name", "url"), "show_page": ("url",), "compose_email": ("provider", "to", "subject", "body"), "open_app": ("app",), "open_url": ("url",), "web_search": ("query",), "site_search": ("site", "query"), "open_folder": ("folder",),
-               "volume_set": ("percent",), "volume_change": ("delta",)}
+               "volume_set": ("percent",), "volume_change": ("delta",), "screenshot": ("mode",), "open_screenshot": ("which",)}
 
 
 def _short(text: str, limit: int = MAX_TEXT) -> str:
@@ -122,10 +138,13 @@ def _short(text: str, limit: int = MAX_TEXT) -> str:
 
 
 class Toolbox:
-    def __init__(self, actions, windows=None, files=None, cleaner=None, drives=storage_status, run=subprocess.run, home=None, clock=time.monotonic, keyboard=None, sleep=time.sleep):
+    def __init__(self, actions, windows=None, files=None, cleaner=None, drives=storage_status, run=subprocess.run, home=None, clock=time.monotonic, keyboard=None, sleep=time.sleep, screen_info=None, phones=None, sections=None):
+        self.observer = None                                    # assistant.trace.Trace: told about every tool that runs, so the page can show the steps
+        self._sections = sections                               # assistant.sections.Sections: NOVA's own notes, docker, meeting…; None outside the NOVA app
+        self._phones = phones                                   # assistant.phone.Phones (KDE Connect); made on first use
         self._actions, self._windows, self._files, self._cleaner = actions, windows, files, cleaner
         self._drives, self._run, self._clock = drives, run, clock
-        self._keyboard, self._sleep = keyboard, sleep
+        self._keyboard, self._sleep, self._screen_info = keyboard, sleep, screen_info
         self._home = Path(os.path.realpath(home or Path.home()))
 
     # ---- catalogue ----
@@ -174,14 +193,27 @@ class Toolbox:
                 except ValueError:
                     raise ValueError(f"{key} must be a number") from None
             else:
-                limit = MAX_WRITE_CHARS if key in ("content", "old", "new") else MAX_ARG_CHARS
+                limit = MAX_WRITE_CHARS if key in ("content", "old", "new") else MAX_BODY_CHARS if key == "body" else MAX_ARG_CHARS
                 if not isinstance(value, str) or len(value) > limit or "\0" in value or (default is REQUIRED and key not in ("new", "content") and not value.strip()):
                     raise ValueError(f"{key} must be non-empty text")
                 out[key] = value if key in ("content", "old", "new") else value.strip()      # file text keeps its exact spaces and newlines
         return out
 
+    def asks_first(self, name: str, args: dict) -> bool:
+        """Must the user say yes before this exact call runs, even when they asked for it themselves? (Deleting, stopping, restarting, running a workflow, adding
+        a calendar event: anything NOVA's own sections do that is hard to undo or seen by others.)"""
+        return name in SECTION_NAMES and self._sections is not None and self._sections.asks_first(name, args)
+
+    def preflight(self, name: str, args: dict):
+        """Before a yes is asked for: None when the call can go ahead, else the ToolResult to give instead (locked, not found, "which one?")."""
+        if name not in SECTION_NAMES:
+            return None
+        return ToolResult(False, NOT_HERE) if self._sections is None else self._sections.preflight(name, args)
+
     def describe(self, name: str, args: dict) -> str:
         """The question read back before a risky tool runs."""
+        if name in SECTION_NAMES and self._sections is not None:
+            return self._sections.describe(name, args)
         if name == "run_command":
             how = " as administrator" if args.get("admin") else ""
             return f"Run the command{how}: {args['command']}?"
@@ -195,8 +227,18 @@ class Toolbox:
 
     # ---- running ----
     def call(self, name: str, args) -> ToolResult:
+        trace = self.observer
+        step = trace.begin(name, args if isinstance(args, dict) else {}) if trace is not None else None
+        result = self._call(name, args)
+        if trace is not None:
+            trace.finish(step, result.ok, result.text)
+        return result
+
+    def _call(self, name: str, args) -> ToolResult:
         try:
             clean = self.prepare(name, args)
+            if name in SECTION_NAMES:
+                return ToolResult(False, NOT_HERE) if self._sections is None else self._sections.call(name, clean)
             return getattr(self, f"_do_{name}")(**clean) if hasattr(self, f"_do_{name}") else self._delegate(name, clean)
         except ValueError as e:
             return ToolResult(False, str(e))
@@ -267,6 +309,48 @@ class Toolbox:
             self._files = FileAccess(home=self._home)
         return self._files
 
+    def _project_dir(self, folder: str):
+        if not folder.strip():
+            return Path(__file__).resolve().parent.parent
+        raw = Path(os.path.expanduser(folder))
+        if raw.is_absolute():
+            cands = [raw]
+        else:
+            roots = [self._home, self._home / "Documents", self._home / "Documents" / "SSA_PROJECTS", self._home / "Documents" / "SSA_PROJECTS" / "My work"]
+            cands = [r / raw for r in roots]
+            wanted = re.sub(r"[^a-z0-9]", "", folder.lower())
+            for r in roots:
+                if r.is_dir():
+                    cands += [d for d in sorted(r.iterdir()) if d.is_dir() and re.sub(r"[^a-z0-9]", "", d.name.lower()) == wanted]
+        for c in cands:
+            real = Path(os.path.realpath(c))
+            if real.is_dir() and (real == self._home or self._home in real.parents):
+                return real
+        return None
+
+    def _do_project_info(self, folder: str) -> ToolResult:
+        root = self._project_dir(folder)
+        if root is None:
+            return ToolResult(False, f"I couldn't find a project called {folder}")
+        entries = sorted(e for e in root.iterdir() if not e.name.startswith(".") and e.name not in SKIPPED_DIRS and e.name != "__pycache__")
+        dirs = [e.name for e in entries if e.is_dir()][:15]
+        exts: dict = {}
+        for e in list(root.rglob("*"))[:3000]:
+            if e.is_file() and not any(part in SKIPPED_DIRS or part.startswith(".") for part in e.relative_to(root).parts) and e.suffix:
+                exts[e.suffix] = exts.get(e.suffix, 0) + 1
+        langs = ", ".join(f"{k} x{v}" for k, v in sorted(exts.items(), key=lambda kv: -kv[1])[:5])
+        readme = next((root / n for n in ("README.md", "README.rst", "README.txt", "README") if (root / n).is_file()), None)
+        about = ""
+        if readme is not None:
+            about = _short(" ".join(readme.read_text(encoding="utf-8", errors="replace").split()), 350)
+        git = ""
+        if (root / ".git").exists() and shutil.which("git"):
+            r = self._run(["git", "-C", str(root), "status", "--short", "--branch"], capture_output=True, text=True, timeout=5)
+            lines = (r.stdout or "").splitlines()
+            git = f" Git: {lines[0].lstrip('# ')}, {max(0, len(lines) - 1)} changed files." if lines else ""
+        text = f"{root.name} at {root}. Folders: {', '.join(dirs) or 'none'}. Main file types: {langs or 'none'}.{git} README: {about or 'none'}"
+        return ToolResult(True, _short(text, 900), spoken=f"{root.name}: {about[:160] or 'a project with ' + langs}")
+
     def _do_find_apps(self, query: str) -> ToolResult:
         index = getattr(self._actions, "_index", None)
         found = index.search(query, limit=5) if index is not None else []
@@ -307,6 +391,31 @@ class Toolbox:
             if win is not None and self._windows.focus(win):
                 return ToolResult(True, f"Switched to {win.app}")
         return self._delegate("open_app", {"app": app})
+
+    def _phone(self, action) -> ToolResult:
+        from assistant.phone import PhoneError, Phones
+        try:
+            return ToolResult(True, action(self._phones or Phones()))
+        except PhoneError as e:
+            return ToolResult(False, str(e))
+
+    def _do_phone_status(self) -> ToolResult:
+        return self._phone(lambda p: p.status())
+
+    def _do_phone_ring(self) -> ToolResult:
+        return self._phone(lambda p: p.ring())
+
+    def _do_phone_send_text(self, text: str) -> ToolResult:
+        return self._phone(lambda p: p.send_text(text))
+
+    def _do_phone_send_file(self, path: str) -> ToolResult:
+        target = self._fileaccess().resolve(path)               # only the home folder and data drives, never keys or passwords
+        if not target.is_file() or target.name in SECRET_NAMES or target.suffix in SECRET_SUFFIXES:
+            return ToolResult(False, "I can only send an ordinary file from your home folder")
+        return self._phone(lambda p: p.send_file(str(target)))
+
+    def _do_phone_sms(self, to: str, message: str) -> ToolResult:
+        return self._phone(lambda p: p.sms(to, message))
 
     def _do_open_path(self, path: str) -> ToolResult:
         target = self._fileaccess().resolve(path)
@@ -450,7 +559,7 @@ class Toolbox:
         return ToolResult(True, f"Changed that part of {target.name}")
 
     # ---- typing and key presses (the one-time keyboard permission) ----
-    NEEDS_PERMISSION = "I need your permission to type for you. Run  python -m assistant --grant-keyboard  once, allow it in the window that appears, then ask me again"
+    NEEDS_PERMISSION = "I need your permission to type and click for you. Run  python -m assistant --grant-keyboard  once, allow it in the window that appears, then ask me again"
 
     def _keys(self):
         if self._keyboard is None:
@@ -505,6 +614,36 @@ class Toolbox:
         except KeyboardUnavailable as e:
             return ToolResult(False, str(e))
         return ToolResult(True, f"Typed {n} characters" + (" and pressed Enter" if enter else "") + (f" in {app}" if app else ""))
+
+    def _do_click_on(self, target: str) -> ToolResult:
+        from assistant.screen import clean_target, screen_info
+        from core.remotekeys import KeyboardUnavailable
+        screen = getattr(self._actions, "_screen", None)
+        if screen is None or not hasattr(screen, "locate"):
+            return ToolResult(False, "The screen guide only works inside the NOVA app")
+        label = clean_target(target)
+        if not label:
+            return ToolResult(False, "Tell me what to click")
+        if is_dangerous_click(label):
+            return ToolResult(False, f"I won't click {label} by myself. Do that one yourself")
+        width, height, screens = (self._screen_info or screen_info)()
+        if screens > 1:
+            return ToolResult(False, "I can only click when you have one screen connected")
+        pointer = self._keys()
+        if not pointer.has_permission():
+            return ToolResult(False, self.NEEDS_PERMISSION)
+        hit, err = screen.locate(label, strict=True)
+        if hit is None:
+            return ToolResult(False, err)
+        if is_dangerous_click(hit.label):
+            return ToolResult(False, f"That would click {hit.label}, and I won't do that by myself")
+        screen.show_mark(hit)
+        self._sleep(RING_DELAY_S)
+        try:
+            pointer.click_at(hit.cx / hit.width * width, hit.cy / hit.height * height, width, height)
+        except (KeyboardUnavailable, ValueError) as e:
+            return ToolResult(False, str(e))
+        return ToolResult(True, f"Clicked {hit.label}")
 
     def _do_press_keys(self, keys: str) -> ToolResult:
         from core.remotekeys import KeyboardUnavailable

@@ -18,10 +18,18 @@ def _is_name(word: str) -> bool:
     return word in NAME_VARIANTS or SequenceMatcher(None, word, "nova").ratio() >= 0.7
 
 
-def strip_wake(text: str):
-    """Command after the wake phrase; "" if only the wake phrase was said; None if it was not said."""
+def strip_wake(text: str, anywhere: bool = False):
+    """Command after the wake phrase; "" if only the wake phrase was said; None if it was not said.
+
+    `anywhere`: the keyword spotter has already confirmed that "Hey Nova" was spoken in this audio, so her name is accepted wherever it falls
+    ("so I was saying hey Nova what time is it"). Without that confirmation the name must open the sentence: Whisper alone is a weaker gate."""
     spoken = _SPLIT_NAME.sub("nova", text.lower())
     tokens = list(_TOKEN.finditer(spoken))
+    if anywhere:                                  # a greeting right before the name ("hey Nova") beats an earlier mention of the name ("Nova is great, hey Nova …")
+        names = [i for i, t in enumerate(tokens) if _is_name(t.group())]
+        greeted = [i for i in names if i > 0 and tokens[i - 1].group() in GREETINGS]
+        pick = next(iter(greeted or names), None)
+        return None if pick is None else spoken[tokens[pick].end():].strip(" ,.!?:;-")
     for i, tok in enumerate(tokens[:MAX_WORDS_BEFORE_NAME + 1]):
         word = tok.group()
         greeted = i > 0 and all(t.group() in GREETINGS for t in tokens[:i])      # "Hello Nova", "Good morning Nova", "Hey there Nova"

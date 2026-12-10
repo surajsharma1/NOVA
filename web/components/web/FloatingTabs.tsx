@@ -97,7 +97,8 @@ function NovaOverlay({ onClose }: { onClose: () => void }) {
     setTimeout(() => n?.set("listening"), 2500);
     (ref.current?.contentWindow)?.dispatchEvent(new KeyboardEvent("keydown", { key: "/" }));   // the same key that opens the type box on the desktop
   };
-  return <iframe ref={ref} src="/nova-overlay.html" title="NOVA assistant" onLoad={ready} className="fixed z-[70] border-0" style={{ left: f.x, top: f.y, width: f.w, height: f.h, background: "transparent", colorScheme: "normal" }} />;
+  const w = Math.min(f.w, innerWidth - 16);   // never wider than the window, and shifted left when it would pass the right edge
+  return <iframe ref={ref} src="/nova-overlay.html" title="NOVA assistant" onLoad={ready} className="fixed z-[70] border-0" style={{ left: Math.max(8, Math.min(f.x, innerWidth - w - 8)), top: Math.max(8, Math.min(f.y, innerHeight - f.h - 8)), width: w, height: f.h, background: "transparent", colorScheme: "normal" }} />;
 }
 
 const clock = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
